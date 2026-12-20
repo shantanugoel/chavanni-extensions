@@ -141,17 +141,6 @@ def detect_price_breaks(
             if own_prev_close is not None and own_prev_close > 0:
                 # The stored row's own previous close is the exact overnight comparison.
                 prev_row = {"as_of": row.get("as_of"), "price": str(own_prev_close)}
-            elif prev_row is None:
-                # Maybe another instrument of the same ticker has the earlier price (ISIN change).
-                others = [
-                    r
-                    for r in rows
-                    if int(r.get("instrument_id") or 0) != iid
-                    and str(r.get("as_of") or "") < str(row["as_of"])
-                    and _decimal(r.get("price"))
-                ]
-                if others:
-                    prev_row = others[0]
             if prev_row is None:
                 continue
             prev_close = _decimal(prev_row.get("price"))
@@ -161,16 +150,17 @@ def detect_price_breaks(
             ratio = _clean_ratio(prev_close / close)
             if ratio is None:
                 continue
-            entry = by_id.get(iid) or next(iter(by_ticker.get(ticker, [])), {})
+            entry = by_id.get(iid) or {}
             new_isin = None
             old_isin = None
             isin_changed = False
-            candidates = by_ticker.get(ticker, []) or ([entry] if entry else [])
-            isins: list[dict[str, Any]] = []
-            for cand in candidates:
-                for item in cand.get("isins") or []:
-                    if item.get("isin"):
-                        isins.append(item)
+            # Only a linked ISIN-history entry can be one security with a new ISIN; two unrelated
+            # instruments sharing a ticker are not merged into one proposal.
+            isins = [
+                item
+                for item in (entry.get("isins") or [])
+                if isinstance(item, dict) and item.get("isin")
+            ]
             unique_isins = {str(x["isin"]).upper() for x in isins}
             if len(unique_isins) > 1:
                 isin_changed = True
@@ -180,33 +170,6 @@ def detect_price_breaks(
                     (str(x["isin"]).upper() for x in isins if str(x["isin"]).upper() != new_isin),
                     None,
                 )
-            elif len(candidates) > 1:
-                ids = {int(c.get("instrument_id") or 0) for c in candidates}
-                if len(ids) > 1:
-                    isin_changed = True
-                    # The instrument priced on the new day is the new ISIN's instrument.
-                    new_ids = {
-                        int(r.get("instrument_id") or 0)
-                        for r in rows
-                        if str(r.get("as_of")) == str(row["as_of"])
-                    }
-                    new_inst = next(
-                        (by_id.get(x) for x in new_ids if x in by_id and by_id[x].get("isin")),
-                        entry,
-                    )
-                    new_isin = str(new_inst.get("isin") or "").upper() or None
-                    old_isin = next(
-                        (
-                            str(by_id[x].get("isin") or "").upper()
-                            for x in ids
-                            if by_id.get(x) and by_id[x].get("isin")
-                            and str(by_id[x].get("isin")).upper() != new_isin
-                        ),
-                        None,
-                    )
-                    if new_inst.get("instrument_id") and int(new_inst["instrument_id"]) != iid:
-                        # Keep the old holding's instrument for the split action.
-                        pass
             breaks.append(
                 PriceBreak(
                     instrument_id=iid,

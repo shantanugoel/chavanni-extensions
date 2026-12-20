@@ -145,7 +145,7 @@ def fetch_new_attachments(
         numbers = [n for n in (data[0] or b"").split() if n]
         attachments: list[Attachment] = []
         for number in numbers:
-            status, msg_data = conn.fetch(number, "(RFC822)")
+            status, msg_data = conn.fetch(number, "(BODY.PEEK[])")
             if status != "OK" or not msg_data:
                 continue
             raw = next(

@@ -42,7 +42,10 @@ class FakeImap:
         self.criteria = criteria
         return "OK", [b" ".join(self.messages)]
 
+    parts_seen: list[str] = []
+
     def fetch(self, number: bytes, parts: str):
+        self.parts_seen.append(parts)
         return "OK", [(b"1 (RFC822)", self.raw[number])]
 
     def store(self, number: bytes, flags: str, value: str):
@@ -100,6 +103,7 @@ def test_run_once_delivers_attachments_with_stable_retry_keys(monkeypatch) -> No
     # Mail is not marked seen unless configured.
     assert FakeImap.instances[0].stored == []
     assert FakeImap.instances[0].selected == [('"CAS"', True)]
+    assert FakeImap.instances[0].parts_seen and all("PEEK" in p for p in FakeImap.instances[0].parts_seen)
     assert "SINCE" in FakeImap.instances[0].criteria
 
     second = run_once(client, imap_factory=FakeImap)

@@ -125,6 +125,13 @@ def test_fractional_bonus_and_mixed_sources() -> None:
         _price(1, "DELTA", "INE000A01049", "2026-12-09", "100.00", source="nse_bhavcopy"),
     ]
     assert detect_price_breaks(held, mixed) == []
+    # Two distinct instruments with the same ticker are never combined into one proposal.
+    two = [_held(1, "SAME", "INE000A01059"), _held(2, "SAME", "INE000A01069")]
+    cross = [
+        _price(1, "SAME", "INE000A01059", "2026-12-09", "100.00"),
+        _price(2, "SAME", "INE000A01069", "2026-12-10", "50.00"),
+    ]
+    assert detect_price_breaks(two, cross) == []
 
 
 def test_non_clean_price_moves_are_ignored() -> None:
