@@ -38,19 +38,24 @@ class FakeImap:
         self.selected.append((folder, readonly))
         return "OK", [b"2"]
 
-    def search(self, charset, criteria):
-        self.criteria = criteria
-        return "OK", [b" ".join(self.messages)]
+    def response(self, code: str):
+        if code == "UIDVALIDITY":
+            return "UIDVALIDITY", [b"777"]
+        return None, [None]
 
     parts_seen: list[str] = []
 
-    def fetch(self, number: bytes, parts: str):
-        self.parts_seen.append(parts)
-        return "OK", [(b"1 (RFC822)", self.raw[number])]
-
-    def store(self, number: bytes, flags: str, value: str):
-        self.stored.append((number, flags, value))
-        return "OK", [b""]
+    def uid(self, command: str, *args):
+        if command == "SEARCH":
+            self.criteria = args[-1]
+            return "OK", [b" ".join(self.messages)]
+        if command == "FETCH":
+            self.parts_seen.append(args[1])
+            return "OK", [(b"1 (UID " + args[0] + b" RFC822)", self.raw[args[0]])]
+        if command == "STORE":
+            self.stored.append((args[0], args[1], args[2]))
+            return "OK", [b""]
+        raise AssertionError(command)
 
     def logout(self):
         self.logged_out = True
@@ -98,7 +103,7 @@ def test_run_once_delivers_attachments_with_stable_retry_keys(monkeypatch) -> No
     first = run_once(client, imap_factory=FakeImap)
     assert first["attachments"] == 2 and len(first["receipts"]) == 2
     keys_first = [c["retry_key"] for c in client.calls]
-    assert all(k.startswith("imap:<cas-2026-11-") for k in keys_first)
+    assert all(k.startswith("imap:") and len(k) < 200 for k in keys_first)
     assert first["errors"] == []
     # Mail is not marked seen unless configured.
     assert FakeImap.instances[0].stored == []
@@ -139,7 +144,7 @@ def test_partial_failure_does_not_mark_seen_and_retry_is_idempotent(monkeypatch)
     assert len(second["receipts"]) == 2
     assert len(client.calls) == 2
     keys = [c["retry_key"] for c in client.calls]
-    assert all(k.startswith("imap:<cas-2026-11-") for k in keys)
+    assert all(k.startswith("imap:") and len(k) < 200 for k in keys)
     ids = [r["id"] for r in second["receipts"]]
     third = run_once(client, imap_factory=FakeImap)
     assert [r["id"] for r in third["receipts"]] == ids
@@ -161,3 +166,32 @@ def test_attachment_dataclass_retry_key_uses_message_and_content() -> None:
     b = Attachment("m1", "m1", "s", "subj", "a.pdf", b"abc", b"1")
     c = Attachment("m2", "m2", "s", "subj", "a.pdf", b"abc", b"2")
     assert a.retry_key == b.retry_key and a.retry_key != c.retry_key
+
+
+def test_missing_message_id_fallback_uses_folder_uidvalidity_and_uid(monkeypatch) -> None:
+    from chavanni_ext.mail_fetcher import fetch_new_attachments
+
+    class NoIdImap(FakeImap):
+        instances = []
+
+        def __init__(self, host: str, port: int, username: str, password: str) -> None:
+            super().__init__(host, port, username, password)
+            self.raw = {
+                b"1": _raw_mail().replace(b"Message-ID:", b"X-Ignored:"),
+            }
+            self.messages = [b"1"]
+            NoIdImap.instances.append(self)
+
+    attachments, conn, uids = fetch_new_attachments(
+        {"server": "imap.example.test", "folder": "CAS"},
+        username="owner@example.test",
+        password="pw",
+        imap_factory=NoIdImap,
+    )
+    try:
+        assert uids == [b"1"] and len(attachments) == 1
+        assert attachments[0].message_key == "uid:CAS:777:1"
+        assert attachments[0].uidvalidity == "777" and attachments[0].folder == "CAS"
+    finally:
+        if conn is not None:
+            conn.logout()

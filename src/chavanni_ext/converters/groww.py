@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import os
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -117,17 +118,29 @@ def _read_rows(raw: bytes, filename: str) -> list[list[object]]:
     return [list(row) for row in csv.reader(io.StringIO(text))]
 
 
-def convert_groww(raw: bytes, filename: str) -> dict[str, Any]:
+def convert_groww(
+    raw: bytes, filename: str, *, account_id: str | None = None
+) -> dict[str, Any]:
     if not raw.strip():
         raise ValueError("Groww file is empty.")
     rows = _read_rows(raw, filename)
-    account_key = "demat:Groww:GROWW"
+    client_id = (
+        account_id or os.environ.get("CHAVANNI_GROWW_ACCOUNT_ID") or ""
+    ).strip()
+    external_id = client_id[:120] if client_id else "GROWW"
+    account_key = f"demat:Groww:{external_id}"
     instruments: dict[str, dict[str, Any]] = {}
     events: list[dict[str, Any]] = []
     seen_occ: dict[str, int] = defaultdict(int)
     used = 0
     skipped = 0
     warnings: list[str] = []
+    if not client_id:
+        warnings.append(
+            "This Groww P&L report has no client ID. Set CHAVANNI_GROWW_ACCOUNT_ID "
+            "(or pass --account-id) so two Groww accounts stay separate. Confirm the account "
+            "and PAN in Inbox → To review before applying."
+        )
     min_date: date | None = None
     max_date: date | None = None
     remarks: list[str] = []
@@ -257,7 +270,7 @@ def convert_groww(raw: bytes, filename: str) -> dict[str, Any]:
                 "account_key": account_key,
                 "kind": "demat",
                 "institution": "Groww",
-                "external_id": "GROWW",
+                "external_id": external_id,
                 "detected_pan": None,
                 "holding_pattern": "single",
                 "holder_names": [],

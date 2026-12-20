@@ -101,3 +101,20 @@ def test_groww_and_zerodha_fixture_runs_are_deterministic() -> None:
     first = convert_groww(raw, "groww_stocks_pnl_report.csv")
     second = convert_groww(raw, "groww_stocks_pnl_report.csv")
     assert first == second
+
+
+def test_groww_account_id_keeps_accounts_separate_and_warns_when_missing(monkeypatch) -> None:
+    raw = (FIXTURES / "groww_stocks_pnl_report.csv").read_bytes()
+    one = convert_groww(raw, "groww_stocks_pnl_report.csv", account_id="CLIENT1")
+    two = convert_file("groww", FIXTURES / "groww_stocks_pnl_report.csv", account_id="CLIENT2")
+    assert one["accounts"][0]["external_id"] == "CLIENT1"
+    assert one["events"][0]["account_key"] == "demat:Groww:CLIENT1"
+    assert two["accounts"][0]["external_id"] == "CLIENT2"
+    assert two["events"][0]["account_key"] == "demat:Groww:CLIENT2"
+    monkeypatch.delenv("CHAVANNI_GROWW_ACCOUNT_ID", raising=False)
+    generic = convert_groww(raw, "groww_stocks_pnl_report.csv")
+    assert generic["accounts"][0]["external_id"] == "GROWW"
+    assert any("client ID" in w and "Inbox" in w for w in generic["warnings"])
+    monkeypatch.setenv("CHAVANNI_GROWW_ACCOUNT_ID", "ENVCLIENT")
+    env = convert_groww(raw, "groww_stocks_pnl_report.csv")
+    assert env["accounts"][0]["external_id"] == "ENVCLIENT"

@@ -84,8 +84,21 @@ def _move_with_receipt(src: Path, folder: Path, receipt: dict[str, Any]) -> None
     sidecar.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _file_signature(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (int(stat.st_size), int(stat.st_mtime_ns))
+
+
 def _process_watch_file(
-    client: ChavanniClient, path: Path, folder: Path, *, convert: str | None
+    client: ChavanniClient,
+    path: Path,
+    folder: Path,
+    *,
+    convert: str | None,
+    expected_signature: tuple[int, int] | None = None,
 ) -> dict[str, Any] | None:
     try:
         receipt = submit_one(client, path, convert=convert)
@@ -106,6 +119,9 @@ def _process_watch_file(
             "detail": "Could not convert or read this file.",
             "error": str(exc),
         }
+    if expected_signature is not None and _file_signature(path) != expected_signature:
+        print(f"{path.name}: still changing, will retry", file=sys.stderr)
+        return None
     status = str(receipt.get("status") or "")
     target = folder / ("failed" if status in ("failed", "rejected", "expired") else "done")
     _move_with_receipt(path, target, receipt)
@@ -125,6 +141,7 @@ def watch_folder(
     folder.mkdir(parents=True, exist_ok=True)
     delivered = 0
     loops = 0
+    signatures: dict[Path, tuple[int, int]] = {}
     while iterations is None or loops < iterations:
         loops += 1
         for path in sorted(folder.iterdir()):
@@ -134,7 +151,21 @@ def watch_folder(
                 continue
             if path.suffix.lower() in (".part", ".crdownload"):
                 continue
-            receipt = _process_watch_file(client, path, folder, convert=convert)
+            signature = _file_signature(path)
+            if signature is None:
+                continue
+            if signatures.get(path) != signature:
+                # Wait for one unchanged poll so a file still being written is never submitted.
+                signatures[path] = signature
+                continue
+            signatures.pop(path, None)
+            receipt = _process_watch_file(
+                client,
+                path,
+                folder,
+                convert=convert,
+                expected_signature=signature,
+            )
             if receipt is not None:
                 delivered += 1
         if iterations is not None and loops >= iterations:

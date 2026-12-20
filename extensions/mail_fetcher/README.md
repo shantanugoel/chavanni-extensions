@@ -19,4 +19,4 @@ uv run chavanni-mail --listen
 
 While it runs it polls for the **Check now** button in Connections; clicking it checks the folder immediately. Run `uv run chavanni-mail --once` from cron instead if you do not want a long-running process.
 
-The retry key is the message ID plus the attachment hash. Re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.
+The retry key hashes the message ID (or the folder + UIDVALIDITY + UID when a mail has no Message-ID) plus the attachment hash. UID search/fetch/store is used so mail is matched safely even if the mailbox renumbers, and re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.

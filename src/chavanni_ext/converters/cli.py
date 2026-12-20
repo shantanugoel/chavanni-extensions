@@ -18,9 +18,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("source", choices=sorted(CONVERTERS))
     parser.add_argument("file")
     parser.add_argument("-o", "--output", help="Write JSON to this file instead of stdout")
+    parser.add_argument(
+        "--account-id",
+        default=None,
+        help="Broker client/account id (Groww; or set CHAVANNI_GROWW_ACCOUNT_ID)",
+    )
     args = parser.parse_args(argv)
     try:
-        statement = convert_file(args.source, Path(args.file))
+        statement = convert_file(
+            args.source, Path(args.file), account_id=args.account_id
+        )
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

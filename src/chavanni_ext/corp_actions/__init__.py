@@ -113,6 +113,42 @@ def _held_index(held: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], 
     return by_id, by_ticker
 
 
+def _verified_isin_transition(
+    entry: dict[str, Any],
+    latest_row: dict[str, Any],
+    previous_row: dict[str, Any],
+    previous_date: str,
+    ex_date: str,
+) -> tuple[str | None, str | None]:
+    """Only a linked ISIN change effective across these two trading dates proves a split."""
+    isins = [
+        item
+        for item in (entry.get("isins") or [])
+        if isinstance(item, dict) and item.get("isin")
+    ]
+    if len({str(x["isin"]).upper() for x in isins}) <= 1:
+        return None, None
+    current = next((x for x in isins if x.get("current")), isins[-1] if isins else None)
+    if current is None:
+        return None, None
+    new_isin = str(current["isin"]).upper()
+    latest_isin = str(latest_row.get("isin") or "").upper()
+    if latest_isin and latest_isin != new_isin:
+        return None, None
+    for old in isins:
+        old_isin = str(old.get("isin") or "").upper()
+        if not old_isin or old_isin == new_isin:
+            continue
+        changed_on = str(old.get("changed_on") or "")
+        if not changed_on or not (previous_date < changed_on <= ex_date):
+            continue
+        previous_isin = str(previous_row.get("isin") or "").upper()
+        if previous_isin and previous_isin != old_isin:
+            continue
+        return new_isin, old_isin
+    return None, None
+
+
 def detect_price_breaks(
     held: list[dict[str, Any]], prices: list[dict[str, Any]]
 ) -> list[PriceBreak]:
@@ -151,25 +187,9 @@ def detect_price_breaks(
             if ratio is None:
                 continue
             entry = by_id.get(iid) or {}
-            new_isin = None
-            old_isin = None
-            isin_changed = False
-            # Only a linked ISIN-history entry can be one security with a new ISIN; two unrelated
-            # instruments sharing a ticker are not merged into one proposal.
-            isins = [
-                item
-                for item in (entry.get("isins") or [])
-                if isinstance(item, dict) and item.get("isin")
-            ]
-            unique_isins = {str(x["isin"]).upper() for x in isins}
-            if len(unique_isins) > 1:
-                isin_changed = True
-                current = next((x for x in isins if x.get("current")), isins[-1])
-                new_isin = str(current["isin"]).upper()
-                old_isin = next(
-                    (str(x["isin"]).upper() for x in isins if str(x["isin"]).upper() != new_isin),
-                    None,
-                )
+            new_isin, old_isin = _verified_isin_transition(
+                entry, row, prev_row, str(prev_row["as_of"]), str(row["as_of"])
+            )
             breaks.append(
                 PriceBreak(
                     instrument_id=iid,
@@ -181,8 +201,8 @@ def detect_price_breaks(
                     close=close,
                     ratio_num=ratio[0],
                     ratio_den=ratio[1],
-                    new_isin=new_isin if isin_changed else None,
-                    old_isin=old_isin if isin_changed else None,
+                    new_isin=new_isin,
+                    old_isin=old_isin,
                 )
             )
     # One proposal per instrument and date (take the first clean break).

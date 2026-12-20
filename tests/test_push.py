@@ -75,11 +75,11 @@ def test_watch_moves_done_and_failed_with_receipts_and_retries_network_errors(tm
     bad.write_bytes(b"bad file")
     with _client(core) as client:
         core.fail_next = True
-        delivered = watch_folder(client, folder, interval=0, iterations=1)
+        delivered = watch_folder(client, folder, interval=0, iterations=2)
         assert delivered == 0
         assert good.exists() and bad.exists()  # network error leaves files to retry
         core.fail_next = False
-        delivered = watch_folder(client, folder, interval=0, iterations=1)
+        delivered = watch_folder(client, folder, interval=0, iterations=2)
         assert delivered == 2
         assert not good.exists() and not bad.exists()
         assert (folder / "done" / "good.csv").is_file()
@@ -101,8 +101,27 @@ def test_watch_convert_submits_statement(tmp_path: Path) -> None:
     target.write_bytes(fixture.read_bytes())
     with _client(core) as client:
         delivered = watch_folder(
-            client, folder, interval=0, iterations=1, convert="zerodha"
+            client, folder, interval=0, iterations=2, convert="zerodha"
         )
     assert delivered == 1
     assert (folder / "done" / "zerodha_tradebook_sample.csv").is_file()
     assert any(k[1] == "statement" for k in core.receipts)
+
+
+def test_watch_waits_for_an_unchanged_poll(tmp_path: Path) -> None:
+    core = FakeCore()
+    folder = tmp_path / "inbox"
+    folder.mkdir()
+    target = folder / "new.csv"
+    target.write_bytes(b"first bytes")
+    with _client(core) as client:
+        # First poll only records the signature; nothing is uploaded yet.
+        assert watch_folder(client, folder, interval=0, iterations=1) == 0
+        assert len(core.receipts) == 0 and target.exists()
+        # The file changes before the next complete poll, so it is still not uploaded.
+        target.write_bytes(b"final bytes")
+        assert watch_folder(client, folder, interval=0, iterations=1) == 0
+        assert len(core.receipts) == 0 and target.exists()
+        # Two consecutive polls see the same size and mtime, so now it is delivered.
+        assert watch_folder(client, folder, interval=0, iterations=2) == 1
+        assert (folder / "done" / "new.csv").is_file()

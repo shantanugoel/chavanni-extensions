@@ -38,11 +38,14 @@ class Attachment:
     filename: str
     content: bytes
     message_number: bytes
+    folder: str = ""
+    uidvalidity: str = ""
 
     @property
     def retry_key(self) -> str:
         digest = hashlib.sha256(self.content).hexdigest()
-        return f"imap:{self.message_key}:{digest}"
+        identity = hashlib.sha256(self.message_key.encode("utf-8")).hexdigest()
+        return f"imap:{identity}:{digest}"
 
 
 def _settings_values(client: ChavanniClient) -> dict[str, Any]:
@@ -88,13 +91,18 @@ def _message_text(msg: email.message.Message, name: str) -> str:
 
 
 def _attachments_in_message(
-    message_number: bytes, raw_message: bytes
+    message_uid: bytes,
+    raw_message: bytes,
+    *,
+    folder: str = "",
+    uidvalidity: str = "",
 ) -> list[tuple[str, str, str, bytes, str]]:
     msg = BytesParser(policy=policy.default).parsebytes(raw_message)
     sender = _message_text(msg, "From")
     subject = _message_text(msg, "Subject")
+    uid_text = message_uid.decode("ascii", errors="replace")
     message_id = _message_text(msg, "Message-ID").strip() or (
-        f"num:{message_number.decode('ascii', errors='replace')}"
+        f"uid:{folder}:{uidvalidity}:{uid_text}"
     )
     out: list[tuple[str, str, str, bytes, str]] = []
     for part in msg.walk():
@@ -111,6 +119,17 @@ def _attachments_in_message(
             continue
         out.append((message_id, sender, subject, payload, filename))
     return out
+
+
+def _uidvalidity(conn: imaplib.IMAP4_SSL) -> str:
+    try:
+        _typ, data = conn.response("UIDVALIDITY")
+    except Exception:  # noqa: BLE001 - fallback identity still carries folder + UID
+        return ""
+    if not data or data[0] is None:
+        return ""
+    match = re.search(rb"(\d+)", data[0])
+    return match.group(1).decode("ascii") if match else ""
 
 
 def fetch_new_attachments(
@@ -139,13 +158,14 @@ def fetch_new_attachments(
         )
         if status != "OK":
             raise ValueError(f"Could not open IMAP folder '{folder}'.")
-        status, data = conn.search(None, f"(SINCE {since})")
+        uidvalidity = _uidvalidity(conn)
+        status, data = conn.uid("SEARCH", None, f"(SINCE {since})")
         if status != "OK":
             raise ValueError("IMAP search failed.")
-        numbers = [n for n in (data[0] or b"").split() if n]
+        uids = [n for n in (data[0] or b"").split() if n]
         attachments: list[Attachment] = []
-        for number in numbers:
-            status, msg_data = conn.fetch(number, "(BODY.PEEK[])")
+        for uid in uids:
+            status, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK" or not msg_data:
                 continue
             raw = next(
@@ -155,7 +175,7 @@ def fetch_new_attachments(
             if raw is None:
                 continue
             for message_id, sender, _subject, payload, filename in _attachments_in_message(
-                number, raw
+                uid, raw, folder=folder, uidvalidity=uidvalidity
             ):
                 if not _sender_allowed(sender, senders):
                     continue
@@ -167,10 +187,12 @@ def fetch_new_attachments(
                         subject=_subject,
                         filename=filename,
                         content=payload,
-                        message_number=number,
+                        message_number=uid,
+                        folder=folder,
+                        uidvalidity=uidvalidity,
                     )
                 )
-        return attachments, conn, numbers
+        return attachments, conn, uids
     except Exception:
         try:
             conn.logout()
@@ -220,11 +242,11 @@ def run_once(
                 # Leave the mail unmarked / retry next time; the retry key keeps it idempotent.
         mark_seen = bool(values.get("mark_seen"))
         if mark_seen and conn is not None and not errors:
-            for number in sorted(
+            for uid in sorted(
                 {a.message_number for a in attachments if a.message_key in delivered_keys}
             ):
                 try:
-                    conn.store(number, "+FLAGS", "(\\Seen)")
+                    conn.uid("STORE", uid, "+FLAGS", "(\\Seen)")
                 except Exception:  # noqa: BLE001 - marking is optional
                     pass
     finally:

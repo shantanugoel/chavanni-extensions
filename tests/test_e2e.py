@@ -392,6 +392,7 @@ class FakeImap:
         self.username = username
         self.password = password
         self.raw = self._message()
+        self.stored = []
         FakeImap.instances.append(self)
 
     def _message(self) -> bytes:
@@ -412,14 +413,20 @@ class FakeImap:
     def select(self, folder: str, readonly: bool = True):
         return "OK", [b"1"]
 
-    def search(self, charset, criteria):
-        return "OK", [b"1"]
+    def response(self, code: str):
+        if code == "UIDVALIDITY":
+            return "UIDVALIDITY", [b"42"]
+        return None, [None]
 
-    def fetch(self, number: bytes, parts: str):
-        return "OK", [(b"1 (RFC822)", self.raw)]
-
-    def store(self, number: bytes, flags: str, value: str):
-        return "OK", [b""]
+    def uid(self, command: str, *args):
+        if command == "SEARCH":
+            return "OK", [b"1"]
+        if command == "FETCH":
+            return "OK", [(b"1 (UID 1 RFC822)", self.raw)]
+        if command == "STORE":
+            self.stored.append((args[0], args[1], args[2]))
+            return "OK", [b""]
+        raise AssertionError(command)
 
     def logout(self):
         return "BYE", []
@@ -475,7 +482,7 @@ def test_mail_fetcher_auto_apply_retry_and_no_double_delivery(monkeypatch) -> No
             second = mail_run_once(client, imap_factory=lambda *a: FakeImap(*a))
             assert second["receipts"][0]["id"] == receipt_id
             assert len(instance.owner("GET", "/api/imports")) == before_imports + 1
-            assert FakeImap.instances[0].store is not None
+            assert FakeImap.instances[0].stored == []
         finally:
             client.close()
 

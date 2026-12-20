@@ -197,3 +197,25 @@ def test_run_once_combines_breaks_and_reconcile_cards() -> None:
     assert result["breaks"] == 1 and result["cards"] == 1
     assert len(fake.changes) == 1 and len(fake.reports) == 1
     assert len(result["receipt_ids"]) == 2
+
+
+def test_historical_isin_change_is_not_treated_as_a_new_split() -> None:
+    held = [
+        _held(1, "ALPHA", "INE000A01020", [
+            {"isin": "INE000A01019", "current": False, "changed_on": "2020-01-01"},
+            {"isin": "INE000A01020", "current": True, "changed_on": "2020-01-01"},
+        ])
+    ]
+    prices = [
+        _price(1, "ALPHA", "INE000A01019", "2026-12-09", "100.00"),
+        _price(1, "ALPHA", "INE000A01020", "2026-12-10", "50.00"),
+    ]
+    breaks = detect_price_breaks(held, prices)
+    assert len(breaks) == 1
+    assert breaks[0].new_isin is None and breaks[0].old_isin is None
+    fake = FakeClient(held, prices)
+    propose_price_breaks(fake, breaks)
+    change = fake.changes[0]
+    assert change["operations"][0]["action_kind"] == "$choice"
+    assert change["owner_choice"] is not None
+    assert change["evidence"]["quotes"][0]["text"].startswith("2026-12-10 ALPHA close 50")

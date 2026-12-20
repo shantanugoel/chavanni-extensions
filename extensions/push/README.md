@@ -13,7 +13,7 @@ uv run chavanni-push statement.pdf
 uv run chavanni-push --watch ~/Dropbox/statements --interval 5
 ```
 
-Delivered files move to `done/<name>` with `<name>.receipt.json` beside them. Files with a failed or rejected receipt move to `failed/`. If Chavanni is unreachable the file stays in the folder and is retried later; its retry key is the file hash, so it is never delivered twice.
+Delivered files move to `done/<name>` with `<name>.receipt.json` beside them. Files with a failed or rejected receipt move to `failed/`. If Chavanni is unreachable the file stays in the folder and is retried later; its retry key is the file hash, so it is never delivered twice. `--watch` waits for one unchanged poll (size and modification time) before reading a new file, so a copy still in progress is not submitted early. `--convert groww` uses `CHAVANNI_GROWW_ACCOUNT_ID` when set.
 
 Use `--convert zerodha` or `--convert groww` to convert matching files to the standard statement JSON first (requires `submit:statements`). Re-pushing a file already uploaded manually returns a duplicate receipt and adds nothing.
 

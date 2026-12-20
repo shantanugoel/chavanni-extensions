@@ -232,9 +232,6 @@ class ChavanniClient:
     def settings(self) -> dict[str, Any]:
         return self._request("GET", "/api/ext/settings")
 
-    def update_settings(self, values: Mapping[str, Any]) -> dict[str, Any]:
-        return self._request("PATCH", "/api/ext/settings", json_body={"values": dict(values)})
-
     # -- Door 1: read --------------------------------------------------------------------
     def read(self, tool: str, args: Mapping[str, Any] | None = None) -> Any:
         return self._request("POST", f"/api/ext/read/{tool}", json_body=dict(args or {}))
@@ -293,6 +290,10 @@ class ChavanniClient:
 ActionHandler = Callable[[Mapping[str, Any], ChavanniClient], Mapping[str, Any] | None]
 
 
+def _transient_poll_error(exc: ChavanniError) -> bool:
+    return exc.status == 0 or exc.status in (408, 425, 429) or exc.status >= 500
+
+
 def run_action_loop(
     client: ChavanniClient,
     handler: ActionHandler,
@@ -301,22 +302,45 @@ def run_action_loop(
     iterations: int | None = None,
     stop_event: Any = None,
     log: Callable[[str], None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    retry_base: float = 1.0,
+    retry_max: float = 30.0,
 ) -> int:
     """Long-poll for owner clicks, run `handler`, report progress/result back to Chavanni.
 
     `handler(invocation, task_client)` returns an optional dict with `summary` and
     `receipt_ids`. Raising reports a failed invocation; Chavanni never re-runs it by itself.
-    Returns how many invocations were handled (useful for tests with `iterations=1`).
+    Transport and transient server errors while polling are retried with capped backoff; auth
+    errors stop the loop. Returns how many invocations were handled.
     """
     handled = 0
     count = 0
+    failures = 0
     while True:
         if stop_event is not None and getattr(stop_event, "is_set", lambda: False)():
             break
         if iterations is not None and count >= iterations:
             break
+        try:
+            invocation = client.next_action(wait=wait)
+        except ChavanniError as exc:
+            if not _transient_poll_error(exc):
+                raise
+            failures += 1
+            delay = min(retry_max, retry_base * (2 ** min(failures - 1, 5)))
+            if log:
+                log(f"Action polling failed ({exc}); retrying in {delay:.1f}s")
+            if stop_event is not None:
+                if getattr(stop_event, "wait", None):
+                    if stop_event.wait(delay):
+                        break
+                else:
+                    sleep(delay)
+            else:
+                sleep(delay)
+            continue
+        failures = 0
         count += 1
-        invocation = client.next_action(wait=wait)
         if invocation is None:
             continue
         handled += 1

@@ -170,3 +170,49 @@ def test_action_loop_reports_progress_result_and_failure() -> None:
     assert "refused login" in results[1][2]["error"]
     loop_client.close()
     client.close()
+
+
+def test_action_loop_retries_transient_poll_errors_and_stops_on_auth() -> None:
+    attempts = {"count": 0}
+    queue = [
+        {
+            "invocation_id": "act_9",
+            "action_id": "check_now",
+            "parameters": {},
+            "task_token": "cht_task9",
+            "expires_at": "2030-01-01T00:00:00+00:00",
+        }
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ext/actions/next":
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise httpx.ConnectError("temporary network failure")
+            if attempts["count"] == 2:
+                return httpx.Response(503, json={"detail": "restarting"})
+            inv = queue.pop(0) if queue else None
+            return httpx.Response(200, json={"invocation": inv})
+        return httpx.Response(200, json={"ok": True})
+
+    sleeps: list[float] = []
+    with _client(handler) as client:
+        handled = run_action_loop(
+            client,
+            lambda invocation, task: {"summary": "ok"},
+            wait=0.01,
+            iterations=1,
+            sleep=lambda delay: sleeps.append(delay),
+            retry_base=2.0,
+        )
+    assert handled == 1
+    assert attempts["count"] == 3
+    assert sleeps == [2.0, 4.0]
+
+    def unauthorized(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"detail": "token revoked"})
+
+    with _client(unauthorized) as client:
+        with pytest.raises(ChavanniError) as exc:
+            run_action_loop(client, lambda inv, task: None, wait=0.01, iterations=1)
+        assert exc.value.status == 401

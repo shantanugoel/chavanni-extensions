@@ -16,12 +16,16 @@ CONVERTERS: dict[str, Converter] = {
 }
 
 
-def convert_file(source: str, path: str | Path) -> dict[str, Any]:
+def convert_file(
+    source: str, path: str | Path, *, account_id: str | None = None
+) -> dict[str, Any]:
     """Read a file and convert it with one of the named converters."""
     key = source.strip().lower()
     if key not in CONVERTERS:
         raise ValueError(f"Unknown converter '{source}'. Use: {', '.join(sorted(CONVERTERS))}.")
     path = Path(path)
+    if key == "groww" and account_id:
+        return convert_groww(path.read_bytes(), path.name, account_id=account_id)
     return CONVERTERS[key](path.read_bytes(), path.name)
 
 
