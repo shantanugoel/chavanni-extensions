@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+from typing import Any
+
+from chavanni_ext.corp_actions import (
+    detect_price_breaks,
+    propose_price_breaks,
+    publish_cards,
+    reconcile_cards,
+    run_once,
+)
+
+
+class FakeClient:
+    def __init__(self, held: list[dict], prices: list[dict], reconcile: list[dict] | None = None):
+        self.data = {
+            "instruments.held": held,
+            "prices": prices,
+            "get_reconcile_status": reconcile or [],
+        }
+        self.changes: list[dict[str, Any]] = []
+        self.reports: list[dict[str, Any]] = []
+        self._n = 0
+
+    def read(self, tool: str, args=None):
+        return self.data.get(tool, [])
+
+    def propose_change(self, operations, *, retry_key, evidence=None, owner_choice=None, **kwargs):
+        self._n += 1
+        self.changes.append(
+            {
+                "operations": operations,
+                "retry_key": retry_key,
+                "evidence": evidence,
+                "owner_choice": owner_choice,
+            }
+        )
+        return {"id": f"rcpt_c{self._n}", "status": "needs_review"}
+
+    def publish_report(self, report, *, retry_key):
+        self._n += 1
+        self.reports.append({"report": report, "retry_key": retry_key})
+        return {"id": f"rcpt_r{self._n}", "status": "applied"}
+
+
+def _held(iid: int, ticker: str, isin: str, isins: list[dict] | None = None) -> dict:
+    return {
+        "instrument_id": iid,
+        "name": f"{ticker} Ltd",
+        "kind": "equity",
+        "ticker": ticker,
+        "isin": isin,
+        "isins": isins or [{"isin": isin, "current": True, "changed_on": None}],
+    }
+
+
+def _price(iid: int, ticker: str, isin: str, day: str, price: str, source: str = "nse_bhavcopy") -> dict:
+    return {
+        "instrument_id": iid,
+        "ticker": ticker,
+        "isin": isin,
+        "name": f"{ticker} Ltd",
+        "as_of": day,
+        "source": source,
+        "price": price,
+        "prev_close": None,
+    }
+
+
+def test_price_break_with_new_isin_is_a_split_and_same_isin_asks_owner() -> None:
+    held = [
+        _held(1, "ALPHA", "INE000A01019", [
+            {"isin": "INE000A01019", "current": False, "changed_on": "2026-12-10"},
+            {"isin": "INE000A01020", "current": True, "changed_on": "2026-12-10"},
+        ]),
+        _held(2, "BETA", "INE000A01029"),
+    ]
+    prices = [
+        _price(1, "ALPHA", "INE000A01019", "2026-12-09", "100.00"),
+        _price(1, "ALPHA", "INE000A01020", "2026-12-10", "50.00"),
+        _price(2, "BETA", "INE000A01029", "2026-12-09", "200.00"),
+        _price(2, "BETA", "INE000A01029", "2026-12-10", "100.00"),
+    ]
+    breaks = detect_price_breaks(held, prices)
+    assert len(breaks) == 2
+    alpha = next(b for b in breaks if b.instrument_id == 1)
+    beta = next(b for b in breaks if b.instrument_id == 2)
+    assert (alpha.ratio_num, alpha.ratio_den) == (2, 1)
+    assert alpha.ex_date == "2026-12-10" and alpha.new_isin == "INE000A01020"
+    assert beta.new_isin is None
+
+    fake = FakeClient(held, prices)
+    propose_price_breaks(fake, breaks)
+    split_call = next(c for c in fake.changes if c["retry_key"].startswith("bhavcopy:1:"))
+    assert split_call["operations"][0]["action_kind"] == "SPLIT"
+    assert split_call["owner_choice"] is None
+    assert split_call["evidence"]["quotes"][0]["text"].startswith("ISIN changed from")
+    choice_call = next(c for c in fake.changes if c["retry_key"].startswith("bhavcopy:2:"))
+    assert choice_call["owner_choice"]["options"][0]["value"] == "SPLIT"
+    op = choice_call["operations"][0]
+    assert op["action_kind"] == "$choice"
+    assert op["choice_fields"]["BONUS"] == {"ratio_num": "1", "ratio_den": "1"}
+    assert op["choice_fields"]["SPLIT"] == {"ratio_num": "2", "ratio_den": "1"}
+
+
+def test_non_clean_price_moves_are_ignored() -> None:
+    held = [_held(1, "GAMMA", "INE000A01039")]
+    prices = [
+        _price(1, "GAMMA", "INE000A01039", "2026-12-09", "100.00"),
+        _price(1, "GAMMA", "INE000A01039", "2026-12-10", "73.40"),
+    ]
+    assert detect_price_breaks(held, prices) == []
+
+
+def test_reconcile_ratio_produces_card_only() -> None:
+    rows = [
+        {
+            "status": "mismatch",
+            "account_id": 10,
+            "instrument_id": 3,
+            "as_of": "2026-11-30",
+            "reported_units": "48",
+            "computed_units": "24",
+            "instrument_name": "HDFC Bank Ltd",
+        },
+        {
+            "status": "mismatch",
+            "account_id": 10,
+            "instrument_id": 4,
+            "as_of": "2026-11-30",
+            "reported_units": "50",
+            "computed_units": "24",
+        },
+        {"status": "match", "account_id": 10, "instrument_id": 5, "reported_units": "1", "computed_units": "1"},
+    ]
+    cards = reconcile_cards(rows)
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["attach_type"] == "holding" and card["attach_id"] == "3"
+    assert card["title"] == "Possible 1:2 split or 1:1 bonus"
+    assert "48" in card["body"] and "24" in card["body"]
+    fake = FakeClient([], [])
+    publish_cards(fake, cards)
+    assert len(fake.reports) == 1 and fake.changes == []
+    assert fake.reports[0]["retry_key"] == "reconcile:10:3:2026-11-30"
+
+
+def test_run_once_combines_breaks_and_reconcile_cards() -> None:
+    held = [_held(1, "ALPHA", "INE000A01019")]
+    prices = [
+        _price(1, "ALPHA", "INE000A01019", "2026-12-09", "100.00"),
+        _price(1, "ALPHA", "INE000A01019", "2026-12-10", "50.00"),
+    ]
+    reconcile = [
+        {
+            "status": "mismatch",
+            "account_id": 10,
+            "instrument_id": 1,
+            "as_of": "2026-11-30",
+            "reported_units": "48",
+            "computed_units": "24",
+        }
+    ]
+    fake = FakeClient(held, prices, reconcile)
+    result = run_once(fake)
+    assert result["breaks"] == 1 and result["cards"] == 1
+    assert len(fake.changes) == 1 and len(fake.reports) == 1
+    assert len(result["receipt_ids"]) == 2

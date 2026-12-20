@@ -1,0 +1,364 @@
+"""Small synchronous client for the public chavanni/1 extension contract.
+
+Only HTTP endpoints documented in the contract are used; no Chavanni code is imported.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+CONTRACT = "chavanni/1"
+
+
+class ChavanniError(RuntimeError):
+    """A refused or failed call to Chavanni, carrying the plain detail message."""
+
+    def __init__(self, status: int, message: str, detail: Any = None, body: Any = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.detail = detail
+        self.body = body
+
+
+def _error_message(detail: Any) -> str:
+    if isinstance(detail, dict):
+        for key in ("message", "error", "detail"):
+            if isinstance(detail.get(key), str) and detail[key]:
+                return str(detail[key])
+        return json.dumps(detail, ensure_ascii=False)
+    if detail is None:
+        return ""
+    return str(detail)
+
+
+def file_retry_key(data: bytes, *, prefix: str = "sha256") -> str:
+    """A stable retry key for a file: the same bytes always get the same key."""
+    return f"{prefix}:{hashlib.sha256(data).hexdigest()}"
+
+
+class ChavanniClient:
+    """Talk to one Chavanni instance as one extension (or one task inside it)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        extension_id: str,
+        version: str = "0.1.0",
+        contract: str = CONTRACT,
+        timeout: float = 30.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.extension_id = extension_id
+        self.version = version
+        self.contract = contract
+        self.timeout = timeout
+        self._transport = transport
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> ChavanniClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def with_task_token(self, task_token: str) -> ChavanniClient:
+        """A client carrying the task-scoped token returned when an action is claimed."""
+        return ChavanniClient(
+            self.base_url,
+            task_token,
+            extension_id=self.extension_id,
+            version=self.version,
+            contract=self.contract,
+            timeout=self.timeout,
+            transport=self._transport,
+        )
+
+    def _headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Chavanni-Contract": self.contract,
+            "Chavanni-Extension": f"{self.extension_id}/{self.version}",
+        }
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Any = None,
+        data: Mapping[str, Any] | None = None,
+        files: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Any:
+        try:
+            response = self._client.request(
+                method,
+                path,
+                json=json_body,
+                data=data,
+                files=files,
+                params=params,
+                headers=self._headers(headers),
+                timeout=timeout if timeout is not None else self.timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise ChavanniError(0, f"Chavanni can't be reached at {self.base_url}: {exc}") from exc
+        body: Any = None
+        detail: Any = None
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                detail = body.get("detail")
+        except ValueError:
+            body = response.text
+        if response.status_code >= 400:
+            message = _error_message(detail) or f"Request failed ({response.status_code})"
+            raise ChavanniError(response.status_code, message, detail, body)
+        return body
+
+    # -- Door 2: ingest ------------------------------------------------------------------
+    def submit_file(
+        self,
+        filename: str | bytes | Path,
+        *,
+        retry_key: str,
+        content: bytes | None = None,
+        expires_at: str | None = None,
+        supersedes: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(filename, (str, os.PathLike)) and content is None:
+            path = Path(filename)
+            raw = path.read_bytes()
+            name = path.name
+        else:
+            raw = content if content is not None else b""
+            name = str(filename)
+        mime = content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        data: dict[str, Any] = {"retry_key": retry_key}
+        if expires_at:
+            data["expires_at"] = expires_at
+        if supersedes:
+            data["supersedes"] = supersedes
+        return self._request(
+            "POST",
+            "/api/ext/files",
+            data=data,
+            files={"file": (name, raw, mime)},
+        )
+
+    def submit_statement(
+        self,
+        statement: Mapping[str, Any],
+        *,
+        retry_key: str,
+        expires_at: str | None = None,
+        supersedes: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"retry_key": retry_key, "statement": dict(statement)}
+        if expires_at:
+            payload["expires_at"] = expires_at
+        if supersedes:
+            payload["supersedes"] = supersedes
+        return self._request("POST", "/api/ext/statements", json_body=payload)
+
+    # -- Door 3: change ------------------------------------------------------------------
+    def propose_change(
+        self,
+        operations: Sequence[Mapping[str, Any]],
+        *,
+        retry_key: str,
+        evidence: Mapping[str, Any] | None = None,
+        owner_choice: Mapping[str, Any] | None = None,
+        expires_at: str | None = None,
+        supersedes: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "retry_key": retry_key,
+            "operations": [dict(op) for op in operations],
+            "evidence": dict(evidence or {}),
+        }
+        if owner_choice is not None:
+            payload["owner_choice"] = dict(owner_choice)
+        if expires_at:
+            payload["expires_at"] = expires_at
+        if supersedes:
+            payload["supersedes"] = supersedes
+        return self._request("POST", "/api/ext/changes", json_body=payload)
+
+    # -- Door 4: show --------------------------------------------------------------------
+    def publish_report(self, report: Mapping[str, Any], *, retry_key: str) -> dict[str, Any]:
+        payload = dict(report)
+        payload["retry_key"] = retry_key
+        return self._request("POST", "/api/ext/reports", json_body=payload)
+
+    # -- Receipts, events, settings ------------------------------------------------------
+    def get_receipt(self, receipt_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/ext/receipts/{receipt_id}")
+
+    def withdraw_receipt(self, receipt_id: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/api/ext/receipts/{receipt_id}")
+
+    def events(self, *, after: int = 0, limit: int = 200) -> dict[str, Any]:
+        return self._request("GET", "/api/ext/events", params={"after": after, "limit": limit})
+
+    def settings(self) -> dict[str, Any]:
+        return self._request("GET", "/api/ext/settings")
+
+    def update_settings(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self._request("PATCH", "/api/ext/settings", json_body={"values": dict(values)})
+
+    # -- Door 1: read --------------------------------------------------------------------
+    def read(self, tool: str, args: Mapping[str, Any] | None = None) -> Any:
+        return self._request("POST", f"/api/ext/read/{tool}", json_body=dict(args or {}))
+
+    # -- Actions -------------------------------------------------------------------------
+    def next_action(self, *, wait: float = 30.0) -> dict[str, Any] | None:
+        body = self._request(
+            "GET",
+            "/api/ext/actions/next",
+            params={"wait": max(0.0, float(wait))},
+            timeout=max(self.timeout, float(wait) + 10.0),
+        )
+        invocation = body.get("invocation") if isinstance(body, dict) else None
+        return invocation if isinstance(invocation, dict) else None
+
+    def progress(
+        self,
+        invocation_id: str,
+        *,
+        message: str | None = None,
+        percent: float | None = None,
+        stage: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if message is not None:
+            payload["message"] = message
+        if percent is not None:
+            payload["percent"] = percent
+        if stage is not None:
+            payload["stage"] = stage
+        return self._request(
+            "POST", f"/api/ext/actions/{invocation_id}/progress", json_body=payload
+        )
+
+    def complete_action(
+        self,
+        invocation_id: str,
+        *,
+        status: str = "done",
+        summary: str | None = None,
+        receipt_ids: Sequence[str] | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"status": status}
+        if summary is not None:
+            payload["summary"] = summary
+        if receipt_ids is not None:
+            payload["receipt_ids"] = list(receipt_ids)
+        if error is not None:
+            payload["error"] = error
+        return self._request(
+            "POST", f"/api/ext/actions/{invocation_id}/result", json_body=payload
+        )
+
+
+ActionHandler = Callable[[Mapping[str, Any], ChavanniClient], Mapping[str, Any] | None]
+
+
+def run_action_loop(
+    client: ChavanniClient,
+    handler: ActionHandler,
+    *,
+    wait: float = 30.0,
+    iterations: int | None = None,
+    stop_event: Any = None,
+    log: Callable[[str], None] | None = None,
+) -> int:
+    """Long-poll for owner clicks, run `handler`, report progress/result back to Chavanni.
+
+    `handler(invocation, task_client)` returns an optional dict with `summary` and
+    `receipt_ids`. Raising reports a failed invocation; Chavanni never re-runs it by itself.
+    Returns how many invocations were handled (useful for tests with `iterations=1`).
+    """
+    handled = 0
+    count = 0
+    while True:
+        if stop_event is not None and getattr(stop_event, "is_set", lambda: False)():
+            break
+        if iterations is not None and count >= iterations:
+            break
+        count += 1
+        invocation = client.next_action(wait=wait)
+        if invocation is None:
+            continue
+        handled += 1
+        invocation_id = str(invocation["invocation_id"])
+        task = client.with_task_token(str(invocation["task_token"]))
+        try:
+            task.progress(invocation_id, message="Starting…", percent=0)
+            result = handler(invocation, task)
+            payload = dict(result or {})
+            status = str(payload.get("status") or "done")
+            task.complete_action(
+                invocation_id,
+                status=status,
+                summary=payload.get("summary"),
+                receipt_ids=payload.get("receipt_ids"),
+                error=payload.get("error"),
+            )
+            if log:
+                log(f"{invocation['action_id']}: {payload.get('summary') or status}")
+        except Exception as exc:  # noqa: BLE001 - report the failure visibly to the owner
+            message = str(exc) or exc.__class__.__name__
+            try:
+                task.complete_action(invocation_id, status="failed", error=message, summary=message)
+            except ChavanniError:
+                pass
+            if log:
+                log(f"{invocation['action_id']} failed: {message}")
+        finally:
+            task.close()
+    return handled
+
+
+action_loop = run_action_loop
+
+__all__ = [
+    "CONTRACT",
+    "ChavanniClient",
+    "ChavanniError",
+    "ACTION_LOOP_WAIT",
+    "action_loop",
+    "file_retry_key",
+    "run_action_loop",
+]
+
+ACTION_LOOP_WAIT = 30.0

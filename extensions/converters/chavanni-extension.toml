@@ -1,0 +1,6 @@
+id = "converters"
+version = "0.1.0"
+contract = "chavanni/1"
+
+[scopes]
+submit = ["statements"]

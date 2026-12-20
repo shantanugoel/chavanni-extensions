@@ -1,0 +1,6 @@
+id = "push-cli"
+version = "0.1.0"
+contract = "chavanni/1"
+
+[scopes]
+submit = ["files", "statements"]

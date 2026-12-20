@@ -1,0 +1,25 @@
+# Push CLI & folder watcher
+
+Delivers statements from a folder, script, phone sync or Syncthing to Chavanni. Uses only `submit:files` (and `submit:statements` when converting).
+
+## Setup (2 minutes)
+
+1. In Chavanni **Settings → Connections**, add `chavanni-extension.toml` from this folder and approve the scopes.
+2. Set `CHAVANNI_URL` and `CHAVANNI_TOKEN`.
+3. Push a file or watch a folder:
+
+```bash
+uv run chavanni-push statement.pdf
+uv run chavanni-push --watch ~/Dropbox/statements --interval 5
+```
+
+Delivered files move to `done/<name>` with `<name>.receipt.json` beside them. Files with a failed or rejected receipt move to `failed/`. If Chavanni is unreachable the file stays in the folder and is retried later; its retry key is the file hash, so it is never delivered twice.
+
+Use `--convert zerodha` or `--convert groww` to convert matching files to the standard statement JSON first (requires `submit:statements`). Re-pushing a file already uploaded manually returns a duplicate receipt and adds nothing.
+
+## Docker
+
+```bash
+docker build -f extensions/push/Dockerfile -t chavanni-push .
+docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$HOME/statements:/watch" chavanni-push --watch /watch
+```

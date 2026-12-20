@@ -1,0 +1,22 @@
+# Mail fetcher
+
+Reads one IMAP folder (Gmail labels are IMAP folders) and delivers statement attachments (PDF, CSV, XLSX, XLS) to Chavanni. It never deletes mail, and only marks mail seen when you turn that setting on.
+
+## Setup (3 minutes)
+
+1. Create an app password with your mail provider (for Gmail: Account → Security → App passwords).
+2. In Chavanni **Settings → Connections**, add `chavanni-extension.toml` from this folder.
+3. In the extension settings set `server`, `folder` (for example `[Gmail]/All Mail` or a label), optional `senders`, `lookback_days` and `mark_seen`.
+4. Keep the mailbox credentials in this extension's environment, never in Chavanni:
+
+```bash
+export CHAVANNI_URL="http://localhost:8765"
+export CHAVANNI_TOKEN="chv_..."
+export CHAVANNI_IMAP_USER="you@example.com"
+export CHAVANNI_IMAP_PASSWORD="your-app-password"
+uv run chavanni-mail --listen
+```
+
+While it runs it polls for the **Check now** button in Connections; clicking it checks the folder immediately. Run `uv run chavanni-mail --once` from cron instead if you do not want a long-running process.
+
+The retry key is the message ID plus the attachment hash. Re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.

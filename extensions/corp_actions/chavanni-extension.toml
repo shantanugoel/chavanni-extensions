@@ -1,0 +1,13 @@
+id = "corp-action-proposer"
+version = "0.1.0"
+contract = "chavanni/1"
+
+[scopes]
+read = ["instruments.held", "prices", "reconcile"]
+propose = ["corporate_action"]
+publish = ["holding_note"]
+
+[[actions]]
+id = "check_now"
+label = "Check now"
+when_offline = "disable"

@@ -1,0 +1,19 @@
+id = "mail-fetcher"
+version = "0.1.0"
+contract = "chavanni/1"
+
+[scopes]
+submit = ["files"]
+
+[settings]
+server = { type = "string", description = "IMAP server, for example imap.gmail.com" }
+port = { type = "integer", default = 993, description = "IMAP over TLS port" }
+folder = { type = "string", default = "INBOX", description = "Folder or Gmail label to read" }
+senders = { type = "list", default = [], description = "Allowed sender addresses or domains; empty allows all" }
+lookback_days = { type = "integer", default = 45, description = "How many days back to search" }
+mark_seen = { type = "boolean", default = false, description = "Mark mail as seen after delivery (off by default)" }
+
+[[actions]]
+id = "check_now"
+label = "Check now"
+when_offline = "disable"
