@@ -69,12 +69,33 @@ def _clean_ratio(ratio: Decimal) -> tuple[int, int] | None:
 
 
 def _group_prices(prices: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    """Group rows by ticker, keeping one price source per instrument so a merge ratio is never
+    invented by comparing different feeds on the same day.
+
+    When a ticker has any nse_bhavcopy rows (the daily bhavcopy Chavanni already downloads),
+    those are used alone; otherwise the source of the newest row is used.
+    """
+    by_ticker: dict[str, list[dict[str, Any]]] = {}
     for row in prices:
         key = str(row.get("ticker") or "").strip().upper() or f"#{row.get('instrument_id')}"
-        grouped.setdefault(key, []).append(row)
-    for rows in grouped.values():
-        rows.sort(key=lambda r: (str(r.get("as_of") or ""), str(r.get("source") or "")), reverse=True)
+        by_ticker.setdefault(key, []).append(row)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for key, rows in by_ticker.items():
+        bhav = [r for r in rows if str(r.get("source") or "") == "nse_bhavcopy"]
+        if bhav:
+            chosen = bhav
+        else:
+            newest = max(rows, key=lambda r: (str(r.get("as_of") or ""), str(r.get("source") or "")))
+            source = str(newest.get("source") or "")
+            chosen = [r for r in rows if str(r.get("source") or "") == source]
+        chosen.sort(
+            key=lambda r: (
+                str(r.get("as_of") or ""),
+                int(r.get("instrument_id") or 0),
+            ),
+            reverse=True,
+        )
+        grouped[key] = chosen
     return grouped
 
 
@@ -298,7 +319,7 @@ def propose_price_breaks(client: ChavanniClient, breaks: list[PriceBreak]) -> li
                     "ratio_den": str(candidate.ratio_den),
                     "choice_fields": {
                         "BONUS": {
-                            "ratio_num": str(candidate.ratio_num - 1 or 1),
+                            "ratio_num": str(candidate.ratio_num - candidate.ratio_den),
                             "ratio_den": str(candidate.ratio_den),
                         },
                         "SPLIT": {

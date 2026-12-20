@@ -14,6 +14,7 @@ import hashlib
 import imaplib
 import os
 import re
+import ssl
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -45,16 +46,14 @@ class Attachment:
 
 
 def _settings_values(client: ChavanniClient) -> dict[str, Any]:
-    try:
-        return dict(client.settings().get("values") or {})
-    except ChavanniError:
-        return {}
+    # Never fall back to empty settings: that would silently drop the owner's allowlist.
+    return dict(client.settings().get("values") or {})
 
 
 def _imap_connect(
     host: str, port: int, username: str, password: str
 ) -> imaplib.IMAP4_SSL:
-    conn = imaplib.IMAP4_SSL(host, int(port))
+    conn = imaplib.IMAP4_SSL(host, int(port), ssl_context=ssl.create_default_context())
     conn.login(username, password)
     return conn
 
@@ -62,7 +61,10 @@ def _imap_connect(
 def _sender_allowed(sender: str, allowed: list[str]) -> bool:
     if not allowed:
         return True
-    address = parseaddr(sender)[1].lower()
+    address = parseaddr(sender)[1].strip().lower()
+    if "@" not in address:
+        return False
+    domain = address.rsplit("@", 1)[1]
     for item in allowed:
         needle = str(item).strip().lower()
         if not needle:
@@ -70,7 +72,7 @@ def _sender_allowed(sender: str, allowed: list[str]) -> bool:
         if "@" in needle:
             if address == needle:
                 return True
-        elif needle in address or needle in sender.lower():
+        elif domain == needle or domain.endswith("." + needle):
             return True
     return False
 
@@ -132,7 +134,9 @@ def fetch_new_attachments(
     connect = imap_factory or _imap_connect
     conn = connect(server, port, username, password)
     try:
-        status, _data = conn.select(f'"{folder}"', readonly=True)
+        status, _data = conn.select(
+            f'"{folder}"', readonly=not bool(values.get("mark_seen"))
+        )
         if status != "OK":
             raise ValueError(f"Could not open IMAP folder '{folder}'.")
         status, data = conn.search(None, f"(SINCE {since})")

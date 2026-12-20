@@ -18,6 +18,7 @@ def _check_statement_shape(statement: dict) -> None:
         "instruments",
         "events",
         "snapshots",
+        "warnings",
     }
     account_keys = {a["account_key"] for a in statement["accounts"]}
     assert statement["events"] or statement["snapshots"]

@@ -488,4 +488,5 @@ def convert_zerodha(raw: bytes, filename: str) -> dict[str, Any]:
         "instruments": instruments,
         "events": events,
         "snapshots": [],
+        "warnings": warnings,
     }

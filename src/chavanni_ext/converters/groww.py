@@ -127,6 +127,7 @@ def convert_groww(raw: bytes, filename: str) -> dict[str, Any]:
     seen_occ: dict[str, int] = defaultdict(int)
     used = 0
     skipped = 0
+    warnings: list[str] = []
     min_date: date | None = None
     max_date: date | None = None
     remarks: list[str] = []
@@ -233,6 +234,10 @@ def convert_groww(raw: bytes, filename: str) -> dict[str, Any]:
         used += 1
     if used == 0:
         raise ValueError("No Groww P&L trade rows were found in this file.")
+    if skipped:
+        warnings.append(
+            f"Skipped {skipped} row(s) that were not Groww P&L trade rows or could not be read."
+        )
     producer: dict[str, Any] = {
         "id": "converters-groww",
         "version": "0.1.0",
@@ -265,4 +270,5 @@ def convert_groww(raw: bytes, filename: str) -> dict[str, Any]:
         "instruments": instruments,
         "events": events,
         "snapshots": [],
+        "warnings": warnings,
     }

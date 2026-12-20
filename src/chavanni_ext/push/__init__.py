@@ -34,21 +34,20 @@ def _client(args: argparse.Namespace) -> ChavanniClient:
     )
 
 
-def _convert(curried: Any, path: Path, source: str) -> dict[str, Any] | None:
-    from chavanni_ext.converters import convert_file
-
-    return convert_file(source, path)
-
-
 def submit_one(
     client: ChavanniClient,
     path: Path,
     *,
     convert: str | None = None,
 ) -> dict[str, Any]:
-    """Upload one file (or its converted standard statement) and return the receipt."""
+    """Upload one file (or its converted standard statement) and return the receipt.
+
+    With `convert` set, spreadsheets/CSVs are converted and submitted as standard statements;
+    other file types (for example PDFs in the same watched folder) are submitted as files.
+    """
     raw = path.read_bytes()
-    if convert:
+    convertible = path.suffix.lower() in (".csv", ".xlsx", ".xls")
+    if convert and convertible:
         from chavanni_ext.converters import convert_file
 
         statement = convert_file(convert, path)

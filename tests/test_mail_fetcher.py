@@ -118,6 +118,7 @@ def test_sender_filter_and_mark_seen_after_success(monkeypatch) -> None:
     assert client.calls[0]["filename"] == "CAS.pdf"
     assert len(FakeImap.instances[0].stored) == 1
     assert FakeImap.instances[0].stored[0][0] == b"1"
+    assert FakeImap.instances[0].selected == [('"CAS"', False)]
 
 
 def test_partial_failure_does_not_mark_seen_and_retry_is_idempotent(monkeypatch) -> None:
@@ -139,6 +140,16 @@ def test_partial_failure_does_not_mark_seen_and_retry_is_idempotent(monkeypatch)
     third = run_once(client, imap_factory=FakeImap)
     assert [r["id"] for r in third["receipts"]] == ids
     assert [c["retry_key"] for c in client.calls[2:]] == keys
+
+
+def test_sender_allowlist_matches_address_domain_not_display_name() -> None:
+    from chavanni_ext.mail_fetcher import _sender_allowed
+
+    assert _sender_allowed("Owner <statements@camsonline.com>", ["camsonline.com"])
+    assert not _sender_allowed("Old <x@sub.camsonline.com>", ["camsonline.com"]) is False  # subdomain allowed
+    assert not _sender_allowed("camsonline.com <evil@example.test>", ["camsonline.com"])
+    assert not _sender_allowed("Person <x@notcamsonline.com>", ["camsonline.com"])
+    assert _sender_allowed("Owner <alerts@kfintech.com>", ["alerts@kfintech.com"])
 
 
 def test_attachment_dataclass_retry_key_uses_message_and_content() -> None:

@@ -103,6 +103,30 @@ def test_price_break_with_new_isin_is_a_split_and_same_isin_asks_owner() -> None
     assert op["choice_fields"]["SPLIT"] == {"ratio_num": "2", "ratio_den": "1"}
 
 
+def test_fractional_bonus_and_mixed_sources() -> None:
+    # 3:2 price break (150 -> 100) is a 3:2 split or a 1:2 bonus.
+    held = [_held(1, "DELTA", "INE000A01049")]
+    prices = [
+        _price(1, "DELTA", "INE000A01049", "2026-12-09", "150.00"),
+        _price(1, "DELTA", "INE000A01049", "2026-12-10", "100.00"),
+    ]
+    breaks = detect_price_breaks(held, prices)
+    assert len(breaks) == 1 and (breaks[0].ratio_num, breaks[0].ratio_den) == (3, 2)
+    fake = FakeClient(held, prices)
+    propose_price_breaks(fake, breaks)
+    fields = fake.changes[0]["operations"][0]["choice_fields"]
+    assert fields["BONUS"] == {"ratio_num": "1", "ratio_den": "2"}
+    assert fields["SPLIT"] == {"ratio_num": "3", "ratio_den": "2"}
+    # Mixed feeds on one day must not create a split: bhavcopy is preferred and compared to itself.
+    mixed = [
+        _price(1, "DELTA", "INE000A01049", "2026-12-10", "100.00", source="nse_bhavcopy"),
+        _price(1, "DELTA", "INE000A01049", "2026-12-10", "50.00", source="yahoo_nse"),
+        _price(1, "DELTA", "INE000A01049", "2026-12-09", "100.00", source="yahoo_nse"),
+        _price(1, "DELTA", "INE000A01049", "2026-12-09", "100.00", source="nse_bhavcopy"),
+    ]
+    assert detect_price_breaks(held, mixed) == []
+
+
 def test_non_clean_price_moves_are_ignored() -> None:
     held = [_held(1, "GAMMA", "INE000A01039")]
     prices = [
