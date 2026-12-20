@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q tests/test_client.py tests/test_converters.py tests/test_push.py tests/test_mail_fetcher.py tests/test_corp_actions.py
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Pull Chavanni image
+        run: docker pull ghcr.io/shantanugoel/chavanni:main
+      - name: End-to-end against disposable Chavanni instance
+        env:
+          CHAVANNI_DOCKER_IMAGE: ghcr.io/shantanugoel/chavanni:main
+        run: pytest -q tests/test_e2e.py
