@@ -319,7 +319,12 @@ def test_corporate_action_proposer_preview_choice_duplicate_undo_and_reconcile_c
             for w in warnings
         )
         approved = instance.owner(
-            "POST", f"/api/inbox/review/{item['id']}/approve", json_body={}
+            "POST",
+            f"/api/inbox/review/{item['id']}/approve",
+            json_body={
+                "preview_revision": refreshed["change"]["preview_revision"],
+                "owner_choice_value": "SPLIT",
+            },
         )
         assert approved["status"] == "applied"
         detail = instance.owner("GET", f"/api/holdings/{instrument_id}")

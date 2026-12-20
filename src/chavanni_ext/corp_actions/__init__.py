@@ -175,8 +175,16 @@ def detect_price_breaks(
             own_prev_close = _decimal(row.get("prev_close"))
             prev_row = previous.get(iid)
             if own_prev_close is not None and own_prev_close > 0:
-                # The stored row's own previous close is the exact overnight comparison.
-                prev_row = {"as_of": row.get("as_of"), "price": str(own_prev_close)}
+                # Use the stored previous close but keep the prior trading row's date and ISIN so
+                # an ISIN transition can still be verified and evidence shows both dates.
+                if prev_row is not None:
+                    prev_row = {**prev_row, "price": str(own_prev_close)}
+                else:
+                    prev_row = {
+                        "as_of": row.get("as_of"),
+                        "price": str(own_prev_close),
+                        "isin": row.get("isin"),
+                    }
             if prev_row is None:
                 continue
             prev_close = _decimal(prev_row.get("price"))
@@ -403,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
         "--version", default=os.environ.get("CHAVANNI_EXTENSION_VERSION", "0.1.0")
     )
     parser.add_argument("--once", action="store_true", help="Run once and exit")
+    parser.add_argument(
+        "--listen", action="store_true", help="Long-poll for the Check now action (default)"
+    )
     parser.add_argument("--wait", type=float, default=30.0)
     args = parser.parse_args(argv)
     if not args.url or not args.token:

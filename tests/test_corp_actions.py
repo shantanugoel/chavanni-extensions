@@ -219,3 +219,27 @@ def test_historical_isin_change_is_not_treated_as_a_new_split() -> None:
     assert change["operations"][0]["action_kind"] == "$choice"
     assert change["owner_choice"] is not None
     assert change["evidence"]["quotes"][0]["text"].startswith("2026-12-10 ALPHA close 50")
+
+
+def test_prev_close_keeps_prior_trading_date_and_isin_transition() -> None:
+    held = [
+        _held(1, "ALPHA", "INE000A01020", [
+            {"isin": "INE000A01019", "current": False, "changed_on": "2026-12-10"},
+            {"isin": "INE000A01020", "current": True, "changed_on": "2026-12-10"},
+        ])
+    ]
+    prices = [
+        _price(1, "ALPHA", "INE000A01019", "2026-12-09", "100.00"),
+        {**_price(1, "ALPHA", "INE000A01020", "2026-12-10", "50.00"), "prev_close": "100.00"},
+    ]
+    breaks = detect_price_breaks(held, prices)
+    assert len(breaks) == 1
+    brk = breaks[0]
+    assert brk.previous_date == "2026-12-09" and brk.ex_date == "2026-12-10"
+    assert brk.new_isin == "INE000A01020" and brk.old_isin == "INE000A01019"
+    fake = FakeClient(held, prices)
+    propose_price_breaks(fake, breaks)
+    change = fake.changes[0]
+    assert change["operations"][0]["action_kind"] == "SPLIT"
+    doc = change["evidence"]["documents"][0]["text"]
+    assert "2026-12-09 ALPHA close 100" in doc and "2026-12-10 ALPHA close 50" in doc
