@@ -762,20 +762,26 @@ def add_marketplace(
         if not raw_path.is_dir():
             raise RunnerError(f"Marketplace source directory was not found: {raw_path}")
         source = str(raw_path.resolve())
-    with store._file_lock():
-        state = store._load_locked()
-        if any(
-            isinstance(r, dict) and str(r.get("name")) == clean
-            for r in state.get("marketplaces", [])
-        ):
-            raise RunnerError(f"A marketplace named '{clean}' already exists.")
-        staging = store.home / "marketplaces" / clean / f".staging-{secrets.token_hex(4)}"
-        try:
-            _stage_marketplace_source(store, source, kind, staging)
-            spec = _validate_marketplace_root(staging, require_canonical_name=True)
+    # Copy/clone and validate outside the state lock so other runner operations stay responsive.
+    staging = store.home / "marketplaces" / f".staging-{clean}-{secrets.token_hex(4)}"
+    try:
+        _stage_marketplace_source(store, source, kind, staging)
+        spec = _validate_marketplace_root(staging, require_canonical_name=True)
+        with store._file_lock():
+            state = store._load_locked()
+            if any(
+                isinstance(r, dict) and str(r.get("name")) == clean
+                for r in state.get("marketplaces", [])
+            ):
+                raise RunnerError(f"A marketplace named '{clean}' already exists.")
             _validate_new_marketplace_against_state(store, state, clean, spec)
             final = store.marketplace_cache(clean)
+            if final.parent.is_symlink() or (store.home / "marketplaces").is_symlink():
+                raise RunnerError("Refusing to use a symbolic link in the marketplaces folder.")
             final.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(final.parent, 0o700)
+            if final.is_symlink():
+                raise RunnerError("Refusing to replace a symbolic linked marketplace snapshot.")
             if final.exists():
                 shutil.rmtree(final)
             os.replace(staging, final)
@@ -795,44 +801,65 @@ def add_marketplace(
                     shutil.rmtree(final, ignore_errors=True)
                 raise
             return rec
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def update_marketplace(store: RunnerStore, name: str) -> dict[str, Any]:
     clean = str(name or "").strip().lower()
-    with store._file_lock():
-        state = store._load_locked()
-        rec = next(
-            (
-                r
-                for r in state.get("marketplaces", [])
-                if isinstance(r, dict) and str(r.get("name")) == clean
-            ),
-            None,
-        )
-        if rec is None:
-            raise RunnerError(f"Marketplace '{clean}' was not found.")
-        kind = str(rec.get("kind") or "path")
-        source = str(rec.get("source") or "")
-        if kind == "path":
-            raw_path = Path(source).expanduser()
-            if raw_path.is_symlink():
-                raise RunnerError("Marketplace source path must not be a symbolic link.")
-            if not raw_path.is_dir():
-                raise RunnerError(f"Marketplace source directory was not found: {raw_path}")
-            source = str(raw_path.resolve())
-        staging = store.home / "marketplaces" / clean / f".staging-{secrets.token_hex(4)}"
-        try:
-            _stage_marketplace_source(store, source, kind, staging)
-            spec = _validate_marketplace_root(staging, require_canonical_name=True)
+    snapshot_state = store.load()
+    existing = next(
+        (
+            r
+            for r in snapshot_state.get("marketplaces", [])
+            if isinstance(r, dict) and str(r.get("name")) == clean
+        ),
+        None,
+    )
+    if existing is None:
+        raise RunnerError(f"Marketplace '{clean}' was not found.")
+    kind = str(existing.get("kind") or "path")
+    source = str(existing.get("source") or "")
+    if kind == "path":
+        raw_path = Path(source).expanduser()
+        if raw_path.is_symlink():
+            raise RunnerError("Marketplace source path must not be a symbolic link.")
+        if not raw_path.is_dir():
+            raise RunnerError(f"Marketplace source directory was not found: {raw_path}")
+        source = str(raw_path.resolve())
+    staging = store.home / "marketplaces" / f".update-{clean}-{secrets.token_hex(4)}"
+    try:
+        _stage_marketplace_source(store, source, kind, staging)
+        spec = _validate_marketplace_root(staging, require_canonical_name=True)
+        with store._file_lock():
+            state = store._load_locked()
+            rec = next(
+                (
+                    r
+                    for r in state.get("marketplaces", [])
+                    if isinstance(r, dict) and str(r.get("name")) == clean
+                ),
+                None,
+            )
+            if rec is None:
+                raise RunnerError(f"Marketplace '{clean}' was not found.")
+            if str(rec.get("kind") or "path") != kind or str(rec.get("source") or "") != str(
+                existing.get("source") or ""
+            ):
+                raise RunnerError("Marketplace changed while updating; try again.")
             _validate_new_marketplace_against_state(
                 store, state, clean, spec, replace_existing=True
             )
             final = store.marketplace_cache(clean)
+            if final.parent.is_symlink() or (store.home / "marketplaces").is_symlink():
+                raise RunnerError("Refusing to use a symbolic link in the marketplaces folder.")
+            final.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(final.parent, 0o700)
             old = final.with_name(f".old-{secrets.token_hex(4)}")
-            had_old = final.exists()
+            had_old = final.exists() and not final.is_symlink()
+            if final.is_symlink():
+                raise RunnerError("Refusing to replace a symbolic linked marketplace snapshot.")
             if had_old:
                 os.replace(final, old)
             try:
@@ -846,7 +873,6 @@ def update_marketplace(store: RunnerStore, name: str) -> dict[str, Any]:
             try:
                 store._save_locked(state)
             except BaseException:
-                # Restore the previous snapshot/state if persisting the update fails.
                 if final.exists():
                     os.replace(final, staging)
                 if old.exists():
@@ -855,9 +881,9 @@ def update_marketplace(store: RunnerStore, name: str) -> dict[str, Any]:
             if old.exists():
                 shutil.rmtree(old, ignore_errors=True)
             return rec
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def remove_marketplace(store: RunnerStore, name: str) -> None:

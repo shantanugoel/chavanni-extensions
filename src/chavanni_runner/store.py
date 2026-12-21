@@ -159,6 +159,35 @@ class RunnerStore:
             yield state
             self._save_locked(state)
 
+    def read_api_token(self) -> str:
+        path = self.home / "api_token"
+        if path.is_symlink():
+            raise RunnerError("Runner API token file must not be a symbolic link.")
+        if not path.is_file():
+            raise RunnerError("Runner has not been started yet (no API token). Start `chavanni-runner serve`.")
+        try:
+            token = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError) as exc:
+            raise RunnerError(f"Could not read runner API token: {exc}") from exc
+        if len(token) < 20:
+            raise RunnerError("Runner API token file is malformed.")
+        return token
+
+    def get_or_create_api_token(self) -> str:
+        with self._file_lock():
+            path = self.home / "api_token"
+            if path.is_symlink():
+                raise RunnerError("Runner API token file must not be a symbolic link.")
+            if path.exists():
+                if not path.is_file():
+                    raise RunnerError("Runner API token path is not a regular file.")
+                token = self.read_api_token()
+                os.chmod(path, 0o600)
+                return token
+            token = secrets.token_urlsafe(32)
+            _atomic_write(path, token + "\n")
+            return token
+
     def instance_env_path(self, instance_id: str) -> Path:
         if not _ID_RE.match(instance_id):
             raise RunnerError("Invalid instance id.")

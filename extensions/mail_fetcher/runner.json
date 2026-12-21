@@ -6,6 +6,8 @@
     "--listen"
   ],
   "env": [
+    "CHAVANNI_IMAP_HOST",
+    "CHAVANNI_IMAP_PORT",
     "CHAVANNI_IMAP_USER",
     "CHAVANNI_IMAP_PASSWORD"
   ]

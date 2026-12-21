@@ -4,6 +4,8 @@
   "command": [
     "chavanni-convert"
   ],
-  "env": [],
+  "env": [
+    "CHAVANNI_GROWW_ACCOUNT_ID"
+  ],
   "usage": "chavanni-convert <zerodha|groww> <file>"
 }
