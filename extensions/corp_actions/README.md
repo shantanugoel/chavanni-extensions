@@ -22,3 +22,13 @@ uv run chavanni-corp-actions --listen
 When using the optional runner, install the **Corporate actions** plugin, create a service instance for each Chavanni connection and start it; keep `auto_check_minutes` at 0 unless that instance should schedule its own checks. See [Runner docs](../../docs/runner.md).
 
 With **Trust: Review everything** (default), proposals wait in **Inbox → To review**; cards appear on the holding in Holdings and in `/api/extension-cards`. A running `--listen` process handles both scheduled checks (when enabled) and **Check now**; `--once` remains for cron.
+
+## Docker
+
+```bash
+docker build -f extensions/corp_actions/Dockerfile -t chavanni-corp-actions .
+docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
+  chavanni-corp-actions --listen
+```
+
+Use `--add-host=host.docker.internal:host-gateway` and `CHAVANNI_URL=http://host.docker.internal:8765` if you are not using Linux host networking.

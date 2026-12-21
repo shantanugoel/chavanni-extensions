@@ -112,6 +112,7 @@ code { font-family:var(--mono); font-size:12px; }
     notice: "",
     error: "",
     busy: false,
+    runArgs: {},
   };
   let noticeTimer = null;
 
@@ -252,10 +253,11 @@ code { font-family:var(--mono); font-size:12px; }
         '<div class="row"><div><h3>' + esc(inst.name) + ' ' + statusBadge(status) + '</h3>' +
         '<div class="muted">' + esc(inst.id) + ' · ' + esc(details) + '</div>' +
         (runtimeLine ? '<div class="muted">' + esc(runtimeLine) + '</div>' : '') +
+        (isTool ? '<div class="mt6"><input type="text" data-run-args-id="' + esc(inst.id) + '" placeholder="arguments (relative to working folder, or absolute)" value="' + esc(state.runArgs[inst.id] || "") + '" aria-label="Run arguments for ' + esc(inst.id) + '"></div>' : '') +
         '</div><div class="pill-row">' +
         (canStart ? '<button type="button" data-action="start" data-id="' + esc(inst.id) + '">' + (isTool ? "Run once" : "Start") + '</button>' : '') +
         (status === "running" || status === "backoff" || status === "crash_loop" ? '<button type="button" data-action="stop" data-id="' + esc(inst.id) + '">Stop</button>' : '') +
-        '<button type="button" data-action="restart" data-id="' + esc(inst.id) + '">Restart</button>' +
+        (!isTool ? '<button type="button" data-action="restart" data-id="' + esc(inst.id) + '">Restart</button>' : '') +
         '<button type="button" data-action="logs" data-id="' + esc(inst.id) + '">Logs</button>' +
         '<button type="button" data-action="edit" data-id="' + esc(inst.id) + '">Configure</button>' +
         '<button type="button" class="danger" data-action="remove" data-id="' + esc(inst.id) + '">Remove</button>' +
@@ -269,17 +271,18 @@ code { font-family:var(--mono); font-size:12px; }
     return '<div class="row mb10"><h2>Instances</h2><button type="button" class="primary" data-action="toggle-add">' + (state.showAdd ? "Close add form" : "Add instance") + '</button></div>' +
       addForm + noInstances + cards;
   }
-  function envFieldsHtml(plugin, draft, editMode) {
+  function envFieldsHtml(plugin, editMode, envSet) {
     const keys = (plugin && plugin.env) || [];
     if (!keys.length) return '<p class="muted">This plugin declares no local secret environment variables.</p>';
     return '<div class="grid2">' + keys.map((key) => {
-      const val = draft && draft.env ? (draft.env[key] || "") : "";
-      const placeholder = editMode ? "leave blank to keep current value" : key;
-      return '<label><span>' + esc(key) + '</span><input type="password" autocomplete="off" data-env-key="' + esc(key) + '" data-env-scope="' + (editMode ? "edit" : "add") + '" value="' + esc(val) + '" placeholder="' + esc(placeholder) + '"></label>';
+      const placeholder = editMode
+        ? ((envSet && envSet[key]) ? "currently set — leave blank to keep" : "not set — leave blank to keep unset")
+        : key;
+      return '<label><span>' + esc(key) + (editMode && envSet && envSet[key] ? ' <em class="muted">set</em>' : '') + '</span><input type="password" autocomplete="off" data-env-key="' + esc(key) + '" data-env-scope="' + (editMode ? "edit" : "add") + '" placeholder="' + esc(placeholder) + '"></label>';
     }).join("") + '</div>';
   }
   function renderAddForm() {
-    const draft = state.addDraft || (state.addDraft = { name: "", plugin_id: "", chavanni_url: "http://127.0.0.1:8765", extension_id: "", token: "", env: {}, start: true });
+    const draft = state.addDraft || (state.addDraft = { name: "", plugin_id: "", chavanni_url: "http://127.0.0.1:8765", extension_id: "", token: "", env: {}, workdir: "", start: true });
     const plugins = state.installed || [];
     const options = ['<option value="">Choose an installed plugin…</option>'].concat(plugins.map((p) => '<option value="' + esc(p.id) + '"' + (draft.plugin_id === p.id ? ' selected' : '') + '>' + esc(p.name + " " + p.version + " (" + p.mode + ")") + '</option>')).join("");
     const plugin = selectedPlugin();
@@ -290,9 +293,10 @@ code { font-family:var(--mono); font-size:12px; }
       '<label><span>Installed plugin</span><select data-add-field="plugin_id">' + options + '</select></label></div>' + pluginNote +
       '<div class="grid2"><label><span>Chavanni URL</span><input data-add-field="chavanni_url" value="' + esc(draft.chavanni_url) + '" placeholder="http://127.0.0.1:8765"></label>' +
       '<label><span>Extension ID (from Connections)</span><input data-add-field="extension_id" value="' + esc(draft.extension_id) + '" placeholder="mail-fetcher or mail-fetcher-2"></label></div>' +
-      '<label><span>Extension token (shown once in Chavanni Connections)</span><input type="password" autocomplete="off" data-add-field="token" value="' + esc(draft.token) + '"></label>' +
+      '<label><span>Extension token (shown once in Chavanni Connections)</span><input type="password" autocomplete="off" data-add-field="token"></label>' +
       (plugin && manifest ? '<details><summary>Manifest to paste in Chavanni → Settings → Connections</summary><p class="muted">In Chavanni open Settings → Connections → Add connection, paste this manifest, approve scopes, copy the token and extension ID back here.</p><pre id="add-manifest">' + esc(manifest) + '</pre><div class="form-actions"><button type="button" data-action="copy-manifest" data-scope="add">Copy manifest</button><button type="button" data-action="copy-toml" data-scope="add">Copy TOML</button></div></details>' : '') +
-      envFieldsHtml(plugin, draft, false) +
+      (plugin && plugin.mode === "tool" ? '<label><span>Working folder for tool (optional; absolute path, defaults to home)</span><input data-add-field="workdir" value="' + esc(draft.workdir || "") + '" placeholder="/home/you/statements"></label>' : '') +
+      envFieldsHtml(plugin, false, null) +
       (plugin && plugin.mode === "tool" ? '' : '<label class="check-row"><input type="checkbox" data-add-field="start"' + (draft.start ? ' checked' : '') + '><span>Start automatically after creating (service plugins)</span></label>') +
       '<div class="form-actions"><button type="button" class="primary" data-action="create-instance">Create instance</button><button type="button" data-action="toggle-add">Cancel</button></div></section>';
   }
@@ -306,9 +310,11 @@ code { font-family:var(--mono); font-size:12px; }
       '<div class="grid2"><label><span>Name</span><input data-edit-field="name" value="' + esc(draft.name ?? inst.name) + '"></label>' +
       '<label><span>Chavanni URL</span><input data-edit-field="chavanni_url" value="' + esc(draft.chavanni_url ?? inst.chavanni_url) + '"></label>' +
       '<label><span>Extension ID</span><input data-edit-field="extension_id" value="' + esc(draft.extension_id ?? inst.extension_id) + '"></label>' +
-      '<label><span>Replace token (leave blank to keep)</span><input type="password" autocomplete="off" data-edit-field="token" value=""></label></div>' +
-      '<p class="muted">Local secrets are never shown. Leave a secret field blank to keep the existing value.</p>' +
-      envFieldsHtml(pluginForEnv, draft, true) +
+      '<label><span>Replace token (' + (inst.has_token ? 'currently set' : 'not set') + ' — leave blank to keep)</span><input type="password" autocomplete="off" data-edit-field="token" value=""></label>' +
+      (inst.plugin_mode === "tool" ? '<label><span>Working folder for tool (optional; absolute path, blank uses home)</span><input data-edit-field="workdir" value="' + esc(draft.workdir || "") + '" placeholder="/home/you/statements"></label>' : '') +
+      '</div>' +
+      '<p class="muted">Local secrets are never returned by the API or pre-filled in the UI. Leave a secret field blank to keep the existing value.</p>' +
+      envFieldsHtml(pluginForEnv, true, inst.env_set) +
       '<details><summary>Manifest &amp; setup</summary><pre>' + esc(manifest) + '</pre><div class="form-actions"><button type="button" data-action="copy-manifest" data-scope="edit">Copy manifest</button><button type="button" data-action="copy-toml" data-scope="edit">Copy TOML</button></div></details>' +
       '<div class="form-actions"><button type="button" class="primary" data-action="save-instance" data-id="' + esc(inst.id) + '">Save</button><button type="button" data-action="edit-close">Cancel</button></div></div>';
   }
@@ -380,7 +386,7 @@ code { font-family:var(--mono); font-size:12px; }
         state.logId = null;
         const installed = (state.plugins || []).filter((p) => p.installed || (state.installed || []).some((x) => x.id === p.id));
         const defaultPlugin = state.addDraft && state.addDraft.plugin_id || (installed[0] && installed[0].id) || "";
-        state.addDraft = { name: "", plugin_id: defaultPlugin, chavanni_url: "http://127.0.0.1:8765", extension_id: "", token: "", env: {}, start: true };
+        state.addDraft = { name: "", plugin_id: defaultPlugin, chavanni_url: "http://127.0.0.1:8765", extension_id: "", token: "", env: {}, workdir: "", start: true };
       }
       render();
       return;
@@ -395,11 +401,13 @@ code { font-family:var(--mono); font-size:12px; }
         document.querySelectorAll('[data-env-scope="add"]').forEach((input) => {
           if (input.value) env[input.dataset.envKey] = input.value;
         });
-        await api("/api/instances", { method: "POST", body: {
+        const createBody = {
           name: d.name.trim(), plugin_id: d.plugin_id, chavanni_url: d.chavanni_url.trim(),
           extension_id: d.extension_id.trim(), token: d.token.trim(), env: env,
           start: (selectedPlugin() && selectedPlugin().mode === "tool") ? false : !!d.start,
-        }});
+        };
+        if ((d.workdir || "").trim()) createBody.workdir = d.workdir.trim();
+        await api("/api/instances", { method: "POST", body: createBody });
         state.showAdd = false; state.addDraft = null;
         await refreshCore(); setNotice("Instance created."); render();
       });
@@ -407,7 +415,12 @@ code { font-family:var(--mono); font-size:12px; }
     }
     if (action === "start" || action === "stop" || action === "restart") {
       await run(async () => {
-        await api("/api/instances/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: {} });
+        const body = {};
+        const inst = state.instances.find((x) => x.id === id);
+        if (action === "start" && inst && inst.plugin_mode === "tool") {
+          body.arguments = state.runArgs[id] || "";
+        }
+        await api("/api/instances/" + encodeURIComponent(id) + "/" + action, { method: "POST", body });
         await refreshCore(); setNotice("Instance " + action + " requested."); render();
       });
       return;
@@ -425,7 +438,7 @@ code { font-family:var(--mono); font-size:12px; }
       if (!inst) return;
       state.editingId = state.editingId === id ? null : id;
       state.showAdd = false; state.logId = null;
-      state.editDraft = { name: inst.name, chavanni_url: inst.chavanni_url, extension_id: inst.extension_id, env: {} };
+      state.editDraft = { name: inst.name, chavanni_url: inst.chavanni_url, extension_id: inst.extension_id, env: {}, workdir: inst.workdir || "" };
       render();
       return;
     }
@@ -444,6 +457,8 @@ code { font-family:var(--mono); font-size:12px; }
           if (input.value) { env[input.dataset.envKey] = input.value; hasEnv = true; }
         });
         if (hasEnv) body.env = env;
+        const inst = state.instances.find((x) => x.id === id);
+        if (inst && inst.plugin_mode === "tool") body.workdir = (draft.workdir || "").trim();
         await api("/api/instances/" + encodeURIComponent(id), { method: "PATCH", body: body });
         state.editingId = null; state.editDraft = null;
         await refreshCore(); setNotice("Instance saved."); render();
@@ -550,12 +565,16 @@ code { font-family:var(--mono); font-size:12px; }
       if (draft) { draft.env = draft.env || {}; draft.env[t.dataset.envKey] = t.value; }
     }
     if (t.dataset.mktField && state.mktDraft) state.mktDraft[t.dataset.mktField] = t.value;
+    if (t.dataset.runArgsId) state.runArgs[t.dataset.runArgsId] = t.value;
   });
   document.addEventListener("change", (ev) => {
     const t = ev.target;
     if (t.dataset.addField === "plugin_id" && state.addDraft) {
       state.addDraft.plugin_id = t.value;
       state.addDraft.env = {};
+      state.addDraft.token = "";
+      state.addDraft.extension_id = "";
+      state.addDraft.workdir = "";
       const chosen = selectedPlugin();
       state.addDraft.start = !(chosen && chosen.mode === "tool");
       render();

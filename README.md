@@ -63,7 +63,7 @@ uv run chavanni-corp-actions --once
 Unit tests need no Chavanni instance:
 
 ```bash
-uv run --extra dev pytest tests/test_client.py tests/test_catalogue.py extensions/*/tests
+uv run --extra dev pytest --ignore=tests/test_e2e.py
 ```
 
 End-to-end tests start a disposable Chavanni instance from a temporary data folder seeded with demo data. Point them at a binary with `CHAVANNI_BIN`, or at a published image with `CHAVANNI_DOCKER_IMAGE`:
@@ -78,9 +78,11 @@ CHAVANNI_DOCKER_IMAGE=ghcr.io/shantanugoel/chavanni:main uv run --extra dev pyte
 The root `Dockerfile` builds one image with every bundled command and the runner; `compose.yaml` is an optional host-networked local runner example (Linux, or Docker Desktop with host networking enabled):
 
 ```bash
-docker compose up -d --build
+docker build -t chavanni-extensions:local .
 docker run --rm chavanni-extensions:local chavanni-extensions list
-docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$PWD/inbox:/watch" chavanni-extensions:local chavanni-push --watch /watch
+docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
+  -v "$PWD/inbox:/watch" chavanni-extensions:local chavanni-push --watch /watch
+docker compose up -d --build
 ```
 
 Per-extension Dockerfiles remain available too; see each extension README for its entry command.

@@ -12,6 +12,7 @@ import pytest
 
 from chavanni_runner import cli
 from chavanni_runner.server import RunnerServer
+from chavanni_runner.supervisor import Supervisor
 from chavanni_runner.store import RunnerError, RunnerStore
 
 
@@ -46,7 +47,7 @@ def _market_source(root: Path, *, mode: str = "service", script: str | None = No
         "env": list(env or []),
     }
     if mode == "tool":
-        meta["usage"] = "python3 plugin.py"
+        meta["usage"] = "plugin.py [arguments]"
     (plugin / "runner.json").write_text(json.dumps(meta))
     if script is None:
         if mode == "service":
@@ -59,7 +60,12 @@ def _market_source(root: Path, *, mode: str = "service", script: str | None = No
             )
         else:
             script = "print('tool done', flush=True)\n"
-    (plugin / "plugin.py").write_text(script)
+    if mode == "tool" and not script.startswith("#!"):
+        script = "#!/usr/bin/env python3\n" + script
+    plugin_file = plugin / "plugin.py"
+    plugin_file.write_text(script)
+    if mode == "tool":
+        plugin_file.chmod(0o755)
     return plugin
 
 
@@ -174,6 +180,9 @@ def test_http_auth_host_origin_and_instance_secrets(tmp_path: Path):
             secrets = json.loads(secret_path.read_text())
             assert secrets["CHAVANNI_TOKEN"] == "chv_new_secret_value"
             assert secrets["DEMO_TOKEN"] == "new_env"
+            # Service plugins reject tool arguments.
+            r = client.post("/api/instances/mail/start", json={"arguments": ["x"]})
+            assert r.status_code == 400 and "tool plugins" in r.json()["error"].lower()
             # Uninstall blocked while instance exists.
             r = client.delete("/api/plugins/demo-ext")
             assert r.status_code == 400 and "used by instance" in r.json()["error"].lower()
@@ -562,8 +571,214 @@ def test_local_ui_shell_has_nonce_csp_no_token_and_host_guard(tmp_path: Path):
             assert '__NONCE__' not in r.text and match.group(1) in r.text
             assert server.token not in r.text
             assert "Chavanni Runner" in r.text and "Add instance" in r.text
+            assert "style=" not in r.text and "[hidden]" in r.text
+            for css_class in (
+                "row-start",
+                "login-card",
+                "mt4",
+                "mt6",
+                "mt10",
+                "mb10",
+                "check-row",
+                "edit-card",
+            ):
+                assert "." + css_class in r.text
+            assert "Run arguments" in r.text or "Run arguments for" in r.text
+            assert "data-run-args-id" in r.text and "state.runArgs" in r.text
+            assert "inst.env_set" in r.text and "inst.manifest_toml" in r.text
+            assert "esc(draft.token)" not in r.text
+            assert "state.addDraft.token = \"\"" in r.text
+            assert 'activeEl.tagName' in r.text and 'state.showAdd || state.editingId !== null' in r.text
             bad = client.get("/", headers={"Host": "evil.test"})
             assert bad.status_code == 400
             assert server.token not in bad.text
     finally:
         server.stop()
+
+
+def test_tool_arguments_from_api_and_cli(tmp_path: Path, capsys):
+    source = tmp_path / "tool-args-market"
+    _market_source(
+        source,
+        mode="tool",
+        script=(
+            "import json, os, sys, time\n"
+            "if 'wait' in sys.argv[1:]: time.sleep(0.8)\n"
+            "print(json.dumps(sys.argv[1:]), flush=True)\n"
+            "if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):\n"
+            "    print('FILE=' + open(sys.argv[1], encoding='utf-8').read().strip(), flush=True)\n"
+        ),
+    )
+    _, server = _start_server(tmp_path)
+    try:
+        with _client(server) as client:
+            assert client.post(
+                "/api/marketplaces", json={"name": "args", "source": str(source)}
+            ).status_code == 201
+            assert client.post(
+                "/api/plugins/demo-ext/install", json={"trust": True}
+            ).status_code == 200
+            tool_dir = tmp_path / "work"
+            tool_dir.mkdir()
+            (tool_dir / "input.txt").write_text("hello-from-workdir\n", encoding="utf-8")
+            (tool_dir / "plugin.py").write_text(
+                "print('HIJACKED plugin.py from workdir', flush=True)\n", encoding="utf-8"
+            )
+            base_instance = {
+                "name": "Arg Tool",
+                "plugin_id": "demo-ext",
+                "chavanni_url": "http://127.0.0.1:8765",
+                "extension_id": "arg-ext",
+                "token": "chv_arg_token",
+            }
+            bad_dir = client.post(
+                "/api/instances", json={**base_instance, "workdir": "relative/path"}
+            )
+            assert bad_dir.status_code == 400
+            missing_dir = client.post(
+                "/api/instances", json={**base_instance, "workdir": str(tool_dir / "nope")}
+            )
+            assert missing_dir.status_code == 400
+            r = client.post("/api/instances", json={**base_instance, "workdir": str(tool_dir)})
+            assert r.status_code == 201, r.text
+            assert r.json()["workdir"] == str(tool_dir.resolve())
+            iid = r.json()["id"]
+
+            def logs_contain(expected: str) -> bool:
+                text = client.get(f"/api/instances/{iid}/logs?lines=500").json()["text"]
+                return expected in text
+
+            # Concurrent tool start is rejected instead of silently discarding arguments.
+            r = client.post(f"/api/instances/{iid}/start", json={"arguments": ["input.txt", "wait"]})
+            assert r.status_code == 200, r.text
+            r = client.post(f"/api/instances/{iid}/start", json={"arguments": ["other"]})
+            assert r.status_code == 400 and "already running" in r.json()["error"].lower()
+            _wait(
+                lambda: client.get(f"/api/instances/{iid}").json()["runtime"]["status"]
+                == "exited"
+            )
+            assert _wait(lambda: logs_contain("FILE=hello-from-workdir"))
+            assert "HIJACKED" not in client.get(f"/api/instances/{iid}/logs?lines=500").json()["text"]
+
+            # Clearing workdir returns to default home; set it again for relative file args.
+            r = client.patch(f"/api/instances/{iid}", json={"workdir": ""})
+            assert r.status_code == 200 and r.json()["workdir"] is None
+            r = client.patch(f"/api/instances/{iid}", json={"workdir": str(tool_dir)})
+            assert r.status_code == 200 and r.json()["workdir"] == str(tool_dir.resolve())
+
+            def run(arguments):
+                r = client.post(
+                    f"/api/instances/{iid}/start", json={"arguments": arguments}
+                )
+                assert r.status_code == 200, r.text
+                _wait(
+                    lambda: client.get(f"/api/instances/{iid}").json()["runtime"]["status"]
+                    == "exited"
+                )
+
+            run('one "two words" \'three\'')
+            assert _wait(lambda: logs_contain('["one", "two words", "three"]'))
+            run(["a", "b c"])
+            assert _wait(lambda: logs_contain('["a", "b c"]'))
+            for bad in ("unterminated '", 5, ["x"] * 65, ["bad\x00arg"]):
+                r = client.post(
+                    f"/api/instances/{iid}/start", json={"arguments": bad}
+                )
+                assert r.status_code == 400, (bad, r.text)
+
+            base_args = ["--home", str(server.store.home), "--port", str(server.port)]
+            assert cli.main(
+                [*base_args, "instance", "start", iid, "--arg", "cli one", "--arg", "cli-two"]
+            ) == 0
+            capsys.readouterr()
+            _wait(
+                lambda: (
+                    client.get(f"/api/instances/{iid}").json()["runtime"]["status"]
+                    == "exited"
+                )
+            )
+            assert _wait(lambda: logs_contain('["cli one", "cli-two"]'))
+    finally:
+        server.stop()
+
+
+def test_tool_missing_snapshot_script_is_rejected(tmp_path: Path):
+    source = tmp_path / "missing-script-market"
+    _market_source(source, mode="tool")
+    meta_path = source / "extensions" / "demo" / "runner.json"
+    meta = json.loads(meta_path.read_text())
+    meta["command"] = ["python3", "missing.py"]
+    meta_path.write_text(json.dumps(meta))
+    _, server = _start_server(tmp_path)
+    try:
+        with _client(server) as client:
+            assert client.post(
+                "/api/marketplaces", json={"name": "missing", "source": str(source)}
+            ).status_code == 201
+            assert client.post(
+                "/api/plugins/demo-ext/install", json={"trust": True}
+            ).status_code == 200
+            r = client.post(
+                "/api/instances",
+                json={
+                    "name": "Missing Script",
+                    "plugin_id": "demo-ext",
+                    "chavanni_url": "http://127.0.0.1:8765",
+                    "extension_id": "missing-ext",
+                    "token": "chv_missing_token",
+                },
+            )
+            iid = r.json()["id"]
+            r = client.post(f"/api/instances/{iid}/start", json={})
+            assert r.status_code == 400 and "missing snapshot" in r.json()["error"].lower()
+    finally:
+        server.stop()
+
+
+def test_tool_command_script_paths_stay_in_snapshot(tmp_path: Path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "tool.py").write_text("print('ok')\n")
+    base = {"mode": "tool", "command": ["python3", "tool.py"]}
+    resolved_cmd, _ = Supervisor._build_command(None, base, snapshot)
+    assert resolved_cmd == ["python3", str((snapshot / "tool.py").resolve())]
+    worker = snapshot / "worker"
+    worker.write_text("print('worker')\n")
+    resolved_worker, _ = Supervisor._build_command(
+        None, {"mode": "tool", "command": ["python3", "worker"]}, snapshot
+    )
+    assert resolved_worker == ["python3", str(worker.resolve())]
+    bash_worker, _ = Supervisor._build_command(
+        None, {"mode": "tool", "command": ["bash", "-e", "worker"]}, snapshot
+    )
+    assert bash_worker == ["bash", "-e", str(worker.resolve())]
+    python_flag, _ = Supervisor._build_command(
+        None, {"mode": "tool", "command": ["python3", "-u", "worker"]}, snapshot
+    )
+    assert python_flag == ["python3", "-u", str(worker.resolve())]
+    args_cmd, _ = Supervisor._build_command(
+        None,
+        {
+            "mode": "tool",
+            "command": ["mytool", "--endpoint", "https://example.com/api", "sub/arg"],
+        },
+        snapshot,
+    )
+    assert args_cmd == ["mytool", "--endpoint", "https://example.com/api", "sub/arg"]
+    for command in (
+        ["python3", "missing.py"],
+        ["python3", "missing-worker"],
+        ["python3", "../plugin.py"],
+        ["python3", "/tmp/plugin.py"],
+        ["python3", "sub\\plugin.py"],
+        ["python3", "-m", "package", "subcommand"],
+        ["python3", "-c", "print(1)"],
+        ["ruby", "-e", "puts 1"],
+        ["bash", "-c", "echo hi"],
+        ["python3", "-Z", "worker"],
+        ["python3", "-W", "ignore", "worker"],
+        ["node", "--require", "./bootstrap.js", "worker.js"],
+        ["python3"],
+    ):
+        with pytest.raises(RunnerError):
+            Supervisor._build_command(None, {"mode": "tool", "command": command}, snapshot)

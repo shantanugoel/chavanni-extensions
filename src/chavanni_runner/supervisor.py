@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import threading
@@ -159,13 +160,21 @@ class Supervisor:
                     except Exception as exc:  # noqa: BLE001
                         self._record_launch_failure_locked(iid, str(exc))
 
-    def start(self, instance_id: str, *, background: bool = False) -> dict[str, Any]:
+    def start(
+        self,
+        instance_id: str,
+        *,
+        background: bool = False,
+        arguments: object = None,
+    ) -> dict[str, Any]:
         with self._lock:
-            if instance_id in self._active:
-                return self.status(instance_id)
             data = instances.instance_secrets(self.store, instance_id)
             rec = data["record"]
             plugin = data["plugin"]
+            if instance_id in self._active:
+                if str(plugin.get("mode")) == "tool":
+                    raise RunnerError("Tool instance is already running; wait for it to finish.")
+                return self.status(instance_id)
             if str(plugin.get("mode")) == "service":
                 instances.set_desired_state(self.store, instance_id, "running")
                 self._desired[instance_id] = "running"
@@ -176,7 +185,7 @@ class Supervisor:
             obs["next_restart"] = None
             obs["error"] = None
             try:
-                self._launch_locked(instance_id, data=data)
+                self._launch_locked(instance_id, data=data, arguments=arguments)
             except Exception as exc:  # noqa: BLE001
                 obs["status"] = "failed"
                 obs["error"] = str(exc)
@@ -322,6 +331,31 @@ class Supervisor:
             env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
         return env
 
+    def _tool_arguments(self, plugin: dict[str, Any], arguments: object) -> list[str]:
+        if arguments is None or arguments == [] or arguments == "":
+            return []
+        if str(plugin.get("mode")) != "tool":
+            raise RunnerError("Arguments can only be passed to tool plugins.")
+        if isinstance(arguments, str):
+            try:
+                args = shlex.split(arguments)
+            except ValueError as exc:
+                raise RunnerError(f"Invalid tool arguments: {exc}") from exc
+        elif isinstance(arguments, (list, tuple)) and all(isinstance(a, str) for a in arguments):
+            args = list(arguments)
+        else:
+            raise RunnerError("arguments must be a string or a list of strings.")
+        if len(args) > 64:
+            raise RunnerError("Too many tool arguments (maximum 64).")
+        total = 0
+        for arg in args:
+            if "\x00" in arg or len(arg) > 4096:
+                raise RunnerError("Tool argument is invalid or too long.")
+            total += len(arg)
+        if total > 16384:
+            raise RunnerError("Tool arguments are too long.")
+        return args
+
     def _build_command(self, plugin: dict[str, Any], snapshot: Path) -> tuple[list[str], Path]:
         command = [str(x) for x in (plugin.get("command") or [])]
         if not command:
@@ -337,10 +371,134 @@ class Supervisor:
                 raise RunnerError("Plugin relative command is not executable.")
             command[0] = str(executable)
         # Resolve plain command names via PATH; shell=False always.
+        if str(plugin.get("mode")) == "tool":
+            # Tool processes run in the user's working folder. Keep plugin-owned script
+            # arguments inside the immutable snapshot instead of resolving them there.
+            snapshot_real = snapshot.resolve()
+
+            def looks_like_file(value: str) -> bool:
+                if not value or value.startswith("-") or "://" in value:
+                    return False
+                return value.startswith(("./", "../")) or value.lower().endswith(
+                    (".py", ".sh", ".js", ".rb", ".pl")
+                )
+
+            def snapshot_file(value: str) -> Path | None:
+                if os.path.isabs(value) or "\\" in value or ".." in Path(value).parts:
+                    raise RunnerError(
+                        "Tool plugin command script path must stay inside the plugin snapshot: "
+                        f"{value}"
+                    )
+                candidate = snapshot / value
+                if not candidate.exists():
+                    return None
+                if candidate.is_symlink():
+                    raise RunnerError(
+                        f"Tool plugin command script path must not be a symbolic link: {value}"
+                    )
+                if not candidate.is_file():
+                    return None
+                try:
+                    resolved = candidate.resolve(strict=True)
+                    resolved.relative_to(snapshot_real)
+                except (OSError, ValueError) as exc:
+                    raise RunnerError(
+                        "Tool plugin command references an unsafe snapshot path."
+                    ) from exc
+                return resolved
+
+            base = Path(command[0]).name.lower()
+            runtime = None
+            if base.startswith("python"):
+                runtime = "python"
+            elif base in ("node", "nodejs"):
+                runtime = "node"
+            elif base == "ruby":
+                runtime = "ruby"
+            elif base == "perl":
+                runtime = "perl"
+            elif base == "php":
+                runtime = "php"
+            elif base in ("bash", "sh", "dash", "zsh", "ksh"):
+                runtime = "shell"
+            allowed_flags = {
+                "python": {
+                    "-u", "-B", "-O", "-OO", "-E", "-I", "-S", "-s", "-q", "-v",
+                    "--help", "--version",
+                },
+                "node": {"-v", "--version", "-h", "--help", "--enable-source-maps"},
+                "ruby": {"-v", "-w", "-W", "-d", "--version", "--help"},
+                "perl": {"-w", "-W", "-T", "-t", "-v", "-V", "--version", "--help"},
+                "php": {"-q", "-v", "-l", "-s", "-w", "-h", "--version", "--help"},
+                "shell": {
+                    "-e", "-x", "-u", "-v", "-n", "-l", "-i", "-a", "-b", "-C",
+                    "-E", "-T", "-P", "-h", "-m", "-p", "-r", "-t", "-B",
+                },
+            }.get(runtime) if runtime else None
+            normalized = [command[0]]
+            if allowed_flags is not None:
+                args = command[1:]
+                index = 0
+                script_found = False
+                while index < len(args):
+                    arg = args[index]
+                    if arg == "--":
+                        if index + 1 >= len(args):
+                            raise RunnerError("Tool interpreter command is missing a snapshot script.")
+                        resolved = snapshot_file(args[index + 1])
+                        if resolved is None:
+                            raise RunnerError(
+                                "Tool interpreter command references missing snapshot script: "
+                                f"{args[index + 1]}"
+                            )
+                        normalized.append(arg)
+                        normalized.append(str(resolved))
+                        normalized.extend(args[index + 2 :])
+                        script_found = True
+                        break
+                    if not arg or arg.startswith("-"):
+                        if arg in allowed_flags:
+                            normalized.append(arg)
+                            index += 1
+                            continue
+                        raise RunnerError(f"Unsupported tool interpreter option: {arg}")
+                    resolved = snapshot_file(arg)
+                    if resolved is None:
+                        raise RunnerError(
+                            "Tool interpreter command references missing snapshot script: "
+                            f"{arg}"
+                        )
+                    normalized.append(str(resolved))
+                    normalized.extend(args[index + 1 :])
+                    script_found = True
+                    break
+                if not script_found:
+                    raise RunnerError("Tool interpreter command must run a snapshot script.")
+            else:
+                for arg in command[1:]:
+                    if not looks_like_file(arg):
+                        if arg and not arg.startswith("-") and "://" not in arg:
+                            resolved = snapshot_file(arg)
+                            if resolved is not None:
+                                normalized.append(str(resolved))
+                                continue
+                        normalized.append(arg)
+                        continue
+                    resolved = snapshot_file(arg)
+                    if resolved is None:
+                        raise RunnerError(
+                            f"Tool plugin command references missing snapshot file: {arg}"
+                        )
+                    normalized.append(str(resolved))
+            command = normalized
         return command, snapshot
 
     def _launch_locked(
-        self, instance_id: str, *, data: dict[str, Any] | None = None
+        self,
+        instance_id: str,
+        *,
+        data: dict[str, Any] | None = None,
+        arguments: object = None,
     ) -> None:
         data = data or instances.instance_secrets(self.store, instance_id)
         rec = data["record"]
@@ -350,6 +508,20 @@ class Supervisor:
             raise RunnerError("Instance has no Chavanni token.")
         snapshot = mkt.plugin_directory(self.store, plugin)
         command, cwd = self._build_command(plugin, snapshot)
+        command.extend(self._tool_arguments(plugin, arguments))
+        if str(plugin.get("mode")) == "tool":
+            raw_workdir = rec.get("workdir")
+            if raw_workdir:
+                workdir = Path(str(raw_workdir))
+                if not workdir.is_dir():
+                    raise RunnerError(
+                        "Instance working folder no longer exists; update the instance configuration."
+                    )
+                cwd = workdir
+            else:
+                home = Path.home()
+                if home.is_dir():
+                    cwd = home
         env = self._base_env()
         declared_env = data["env"]
         for key, value in declared_env.items():

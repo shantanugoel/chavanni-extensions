@@ -9,7 +9,7 @@ on:
       core_ref:
         description: Chavanni core git ref to build the disposable test image from
         required: false
-        default: main
+        default: ""
 
 jobs:
   unit:
@@ -23,19 +23,48 @@ jobs:
       - run: chavanni-extensions validate
       - run: chavanni-runner --help
       - run: pytest -q --ignore=tests/test_e2e.py
+      - name: Build and smoke-test wheel and sdist
+        run: |
+          python -m pip install --quiet build
+          python -m build
+          python -m venv "$RUNNER_TEMP/wheeltest"
+          "$RUNNER_TEMP/wheeltest/bin/pip" install --quiet dist/*.whl
+          "$RUNNER_TEMP/wheeltest/bin/chavanni-extensions" validate
+          "$RUNNER_TEMP/wheeltest/bin/chavanni-runner" --help
+          tar -tzf dist/*.tar.gz | grep -q 'src/chavanni_runner/ui.py'
+          tar -tzf dist/*.tar.gz | grep -q 'docs/runner.md'
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CHAVANNI_CORE_REF: ${{ inputs.core_ref || 'main' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build runner image smoke
+        run: |
+          docker build -t chavanni-extensions:ci .
+          docker run --rm chavanni-extensions:ci git --version
+          docker run --rm chavanni-extensions:ci chavanni-extensions validate
+      - name: Resolve matching Chavanni core ref
+        id: core_ref
+        env:
+          REQUESTED_REF: ${{ inputs.core_ref || vars.CHAVANNI_CORE_REF }}
+        run: |
+          ref="$REQUESTED_REF"
+          if [ -z "$ref" ]; then
+            # While the extension-contract core branch exists, use it so PRs test the matching API;
+            # otherwise (after it merges and is removed) use main.
+            if git ls-remote --exit-code https://github.com/shantanugoel/chavanni.git refs/heads/feat/issue-204-extension-contract >/dev/null 2>&1; then
+              ref=feat/issue-204-extension-contract
+            else
+              ref=main
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Check out matching Chavanni core
         uses: actions/checkout@v4
         with:
           repository: shantanugoel/chavanni
-          ref: ${{ env.CHAVANNI_CORE_REF }}
+          ref: ${{ steps.core_ref.outputs.ref }}
           path: core
       - uses: actions/setup-python@v5
         with:

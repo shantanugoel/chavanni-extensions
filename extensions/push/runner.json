@@ -4,6 +4,6 @@
   "command": [
     "chavanni-push"
   ],
-  "env": [],
+  "env": ["CHAVANNI_GROWW_ACCOUNT_ID"],
   "usage": "chavanni-push [--watch] <file-or-folder>"
 }

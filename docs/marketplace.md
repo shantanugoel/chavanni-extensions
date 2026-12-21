@@ -24,7 +24,7 @@ A marketplace is a directory containing `chavanni-marketplace.json`:
 }
 ```
 
-Each `path` is relative to the marketplace root, must stay inside it, and must be a real directory. Plugin `id` values are unique across all marketplaces, including installed plugin IDs. Duplicate IDs are rejected. Only regular files and directories are copied: symlinks, special files, path traversal, and `.git`/cache directories are rejected.
+Each `path` is relative to the marketplace root, must stay inside it, and must be a real directory. Plugin `id` values are unique across all marketplaces, including installed plugin IDs. Duplicate IDs are rejected. Only regular files and directories are copied: symlinks, special files and path traversal are rejected, while `.git`, cache directories and `.pyc` files are skipped and never copied.
 
 ## Plugin folder
 
@@ -53,7 +53,7 @@ extensions/demo/
 ```
 
 - `mode`: `service` (long-running, supervised and restarted with backoff) or `tool` (one-shot, requires `usage`).
-- `command`: non-empty array of strings; executed directly with `shell=False`, never through a shell. The runner supplies an allowlisted environment plus the instance's `CHAVANNI_URL`, `CHAVANNI_TOKEN`, `CHAVANNI_EXTENSION_ID` and `CHAVANNI_EXTENSION_VERSION`.
+- `command`: non-empty array of strings; executed directly with `shell=False`, never through a shell. Service commands run with cwd set to the plugin snapshot; tool commands run in the instance's working folder (default home). Use an installed console command or a script inside the snapshot (for example `./tool.py` or `["python3", "tool.py"]`, which the runner resolves inside the snapshot and rejects if missing or escaping). Interpreter commands must run a snapshot script; inline/module code forms (`-c`, `-m`, `-e`, `--eval`), options that load extra code/config files (`--require`, `-r`, `-I`), and other unsupported interpreter options are rejected. The runner supplies an allowlisted environment plus the instance's `CHAVANNI_URL`, `CHAVANNI_TOKEN`, `CHAVANNI_EXTENSION_ID` and `CHAVANNI_EXTENSION_VERSION`.
 - `env`: names of additional local secret environment variables the UI may ask for. Values stay in the runner's private instance file. Names that could alter interpreter/runtime/linker behaviour (`LD_*`, `DYLD_*`, `PYTHON*`, `PATH`, `HOME`, and similar) and core-reserved `CHAVANNI_*` names are rejected.
 - `usage`: required for tool plugins; shown in the UI and `plugin list`.
 - The manifest ID must match the entry's `id` and the manifest contract must be `chavanni/1`. The plugin's manifest version is the catalogue version.

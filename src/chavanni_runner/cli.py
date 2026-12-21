@@ -225,6 +225,8 @@ def _cmd_instance(args: argparse.Namespace) -> int:
             "env": _parse_env(args.env),
             "start": bool(args.start),
         }
+        if getattr(args, "workdir", None) is not None:
+            body["workdir"] = args.workdir
         data = _request(args, "POST", "/api/instances", body)
         _print_instance(data)
         return 0
@@ -241,6 +243,8 @@ def _cmd_instance(args: argparse.Namespace) -> int:
         env = _parse_env(args.env)
         if env is not None:
             body["env"] = env
+        if getattr(args, "workdir", None) is not None:
+            body["workdir"] = args.workdir
         data = _request(args, "PATCH", f"/api/instances/{args.id}", body)
         _print_instance(data)
         return 0
@@ -249,7 +253,10 @@ def _cmd_instance(args: argparse.Namespace) -> int:
         print(f"Removed instance {args.id}.")
         return 0
     if args.action in ("start", "stop", "restart"):
-        data = _request(args, "POST", f"/api/instances/{args.id}/{args.action}", {})
+        body: dict[str, Any] = {}
+        if args.action == "start" and getattr(args, "arg", None):
+            body["arguments"] = list(args.arg)
+        data = _request(args, "POST", f"/api/instances/{args.id}/{args.action}", body)
         _print_instance(data)
         return 0
     if args.action == "logs":
@@ -314,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument("--extension-id", required=True)
     p_add.add_argument("--token", default=None)
     p_add.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    p_add.add_argument("--workdir", default=None, help="Tool working directory (default: home)")
     p_add.add_argument("--start", action="store_true")
     p_upd = inst_sub.add_parser("update")
     p_upd.add_argument("id")
@@ -322,11 +330,20 @@ def main(argv: list[str] | None = None) -> int:
     p_upd.add_argument("--extension-id")
     p_upd.add_argument("--token")
     p_upd.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    p_upd.add_argument("--workdir", help="Tool working directory (empty string resets to home)")
     p_rm = inst_sub.add_parser("remove")
     p_rm.add_argument("id")
     for action in ("start", "stop", "restart"):
         p_act = inst_sub.add_parser(action)
         p_act.add_argument("id")
+        if action == "start":
+            p_act.add_argument(
+                "--arg",
+                action="append",
+                default=[],
+                metavar="ARG",
+                help="Argument to pass to a tool plugin (repeat for multiple arguments)",
+            )
     p_logs = inst_sub.add_parser("logs")
     p_logs.add_argument("id")
     p_logs.add_argument("--lines", type=int, default=200)

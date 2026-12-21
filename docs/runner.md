@@ -41,9 +41,9 @@ To connect a second independent account, repeat **Add instance** with a second c
 ## Service and tool plugins
 
 - **Service** plugins start a long-running process (Mail fetcher and Corporate actions run with `--listen`) and are restarted with backoff if they exit unexpectedly. A crash loop stops automatic restarts and says so in the logs; after fixing the problem use **Start**.
-- **Tool** plugins are one-shot commands (Push CLI and converters). Their `usage` line is shown in the UI. Create an instance to keep its Chavanni URL/token and environment secrets, then use **Run**; the runner runs the command once and records the output. To pass file or subcommand arguments for a tool, use the CLI command directly with the saved environment or run the extension standalone.
+- **Tool** plugins are one-shot commands (Push CLI and converters). Their `usage` line is shown in the UI. Create an instance to keep its Chavanni URL/token and environment secrets; optionally set **Working folder** (an absolute existing directory; it defaults to your home directory). Type arguments in the instance's **Run arguments** field (quoted shell-style, without invoking a shell), and click **Run once**. Relative file paths resolve from the working folder; absolute paths work as-is. With the CLI, repeat `--arg` after `instance start <id>` and pass one argument per flag; use `--workdir <path>` on `instance add` or `instance update`.
 
-Installing a plugin copies an immutable snapshot. Upgrading it replaces the snapshot and restarts running service instances; if a restart fails, the API and CLI report which instance failed and leave it stopped so you can inspect its logs before restarting.
+Installing a plugin copies an immutable snapshot. Upgrading it replaces the snapshot and restarts running service instances; if a restart fails, the API and CLI report which instance failed. It stays failed and follows the normal restart backoff/crash-loop protection; check its logs and fix or stop it.
 
 ## CLI
 
@@ -58,15 +58,26 @@ chavanni-runner plugin list
 chavanni-runner plugin install mail-fetcher
 chavanni-runner plugin install demo-ext --marketplace my-marketplaces --trust
 chavanni-runner plugin upgrade mail-fetcher
-chavanni-runner plugin uninstall mail-fetcher
 chavanni-runner instance list
 chavanni-runner instance add "Gmail statements" --plugin mail-fetcher \
   --url http://127.0.0.1:8765 --extension-id mail-fetcher \
-  --token chv_... --env CHAVANNI_IMAP_HOST=imap.gmail.com --start
-chavanni-runner instance logs mail-fetcher
-chavanni-runner instance stop mail-fetcher
-chavanni-runner instance remove mail-fetcher
+  --token chv_... --env CHAVANNI_IMAP_HOST=imap.gmail.com \
+  --env CHAVANNI_IMAP_USER=you@example.com --env CHAVANNI_IMAP_PASSWORD=app-password \
+  --start
+chavanni-runner instance logs gmail-statements
+chavanni-runner instance stop gmail-statements
+chavanni-runner instance remove gmail-statements
+chavanni-runner plugin uninstall mail-fetcher
 ```
+
+For a tool instance, pass arguments after `start`:
+
+```bash
+chavanni-runner instance start push-cli --arg statement.pdf
+chavanni-runner instance start converters --arg groww --arg groww_stocks_pnl_report.csv
+```
+
+Relative tool arguments resolve from the instance's working folder (home by default); set it with `instance add ... --workdir /path/to/statements` or `instance update <id> --workdir /path/to/statements`.
 
 External marketplace plugins require `--trust` on install/upgrade. `plugin install` and `plugin upgrade` return a non-zero exit code if an upgrade could not restart a running service instance.
 
@@ -81,7 +92,7 @@ The runner home (default `~/.config/chavanni-runner`, or `CHAVANNI_RUNNER_HOME` 
 - `plugins/` — immutable installed plugin snapshots;
 - `marketplaces/` — copied marketplace catalogue snapshots.
 
-Secrets are never returned by the API or rendered by the UI; only “set” markers are shown. Logs redact the instance token and declared secret values, but logs can still contain other output from a plugin, so treat the runner home as private.
+Secrets are never returned by the API, and secret fields start blank in the UI; editing shows whether a value is currently set, and leaving it blank keeps it. Logs redact the instance token and declared secret values, but logs can still contain other output from a plugin, so treat the runner home as private.
 
 Chavanni backups do not include the runner home. Back it up separately if you want to keep local secrets and process settings, or recreate instances from Chavanni Connections after restoring core. Uninstalling a plugin requires removing its instances first. Deleting an instance removes its local secret file and logs.
 
@@ -91,14 +102,17 @@ The repository root `Dockerfile` builds one image containing the bundled extensi
 
 ```bash
 docker compose up -d --build
-docker compose logs runner
+docker compose logs -f runner
 ```
 
-The container stores runner state in the named volume `runner-data` mounted at `/data`. For one-off commands in the same image:
+The container stores runner state in the named volume `runner-data` mounted at `/data`. The image includes `git`/`ssh` for custom Git marketplaces. For one-off commands (build it first with `docker build -t chavanni-extensions:local .`; use `--network host` on Linux so the container can reach your loopback Chavanni, or set `CHAVANNI_URL=http://host.docker.internal:8765` with `--add-host=host.docker.internal:host-gateway` on Docker Desktop):
 
 ```bash
-docker run --rm chavanni-extensions chavanni-extensions list
-docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN chavanni-extensions chavanni-push statement.csv
+docker run --rm chavanni-extensions:local chavanni-extensions list
+docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
+  -v "$PWD/statements:/statements" chavanni-extensions:local chavanni-push /statements/statement.pdf
 ```
+
+For tool instances inside the runner container, mount the folder into the container and set the instance's working folder (or pass an absolute container path in **Run arguments**).
 
 See [Marketplaces](marketplace.md) for the catalogue and plugin format.

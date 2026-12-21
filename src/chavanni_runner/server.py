@@ -370,6 +370,7 @@ class _Handler(BaseHTTPRequestHandler):
                         extension_id=str(body.get("extension_id") or ""),
                         token=str(body.get("token") or ""),
                         env=body.get("env"),
+                        workdir=body.get("workdir"),
                     )
                     sup.sync()
                     if start:
@@ -401,6 +402,9 @@ class _Handler(BaseHTTPRequestHandler):
                         extension_id=body.get("extension_id"),
                         token=body.get("token"),
                         env=body.get("env"),
+                        workdir=(
+                            body["workdir"] if "workdir" in body else instances.UNSET
+                        ),
                     )
                     detail_after = instances.get_instance(store, iid)
                     secrets_after = instances.instance_secrets(store, iid)
@@ -409,6 +413,7 @@ class _Handler(BaseHTTPRequestHandler):
                         or detail_before.get("extension_id") != detail_after.get("extension_id")
                         or secrets_before.get("token") != secrets_after.get("token")
                         or secrets_before.get("env") != secrets_after.get("env")
+                        or detail_before.get("workdir") != detail_after.get("workdir")
                     )
                     sup.sync()
                     if (
@@ -434,9 +439,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         action = rest[1]
         if len(rest) == 2 and method == "POST" and action in ("start", "stop", "restart"):
+            body = self._read_json() if action == "start" else {}
             with self.daemon.lifecycle_lock:
                 if action == "start":
-                    sup.start(iid)
+                    sup.start(iid, arguments=body.get("arguments"))
                 elif action == "stop":
                     sup.stop(iid)
                 else:

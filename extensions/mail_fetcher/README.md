@@ -22,3 +22,14 @@ While it runs it polls for the **Check now** button in Connections; clicking it 
 When using the optional runner, install the **Mail fetcher** plugin, create a service instance with the IMAP variables above and start it; logs and automatic restarts are managed there. See [Runner docs](../../docs/runner.md).
 
 The retry key hashes the message ID (or the folder + UIDVALIDITY + UID when a mail has no Message-ID) plus the attachment hash. UID search/fetch/store is used so mail is matched safely even if the mailbox renumbers, and re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.
+
+## Docker
+
+```bash
+docker build -f extensions/mail_fetcher/Dockerfile -t chavanni-mail .
+docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
+  -e CHAVANNI_IMAP_HOST=imap.gmail.com -e CHAVANNI_IMAP_USER=you@example.com \
+  -e CHAVANNI_IMAP_PASSWORD=app-password chavanni-mail --listen
+```
+
+Use `--add-host=host.docker.internal:host-gateway` and `CHAVANNI_URL=http://host.docker.internal:8765` if you are not using Linux host networking.

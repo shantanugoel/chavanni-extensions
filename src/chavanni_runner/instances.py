@@ -67,6 +67,29 @@ def _clean_token(value: object, *, required: bool) -> str | None:
     return text
 
 
+UNSET = object()
+
+
+def _clean_workdir(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise RunnerError("Working folder must be a directory path.")
+    text = value.strip()
+    if not text or any(ch in text for ch in ("\x00", "\r", "\n")) or len(text) > 2000:
+        raise RunnerError("Working folder must be a single-line directory path.")
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        raise RunnerError("Working folder must be an absolute path (or start with ~).")
+    try:
+        path = path.resolve(strict=True)
+    except OSError as exc:
+        raise RunnerError(f"Working folder does not exist: {path}") from exc
+    if not path.is_dir():
+        raise RunnerError(f"Working folder is not a directory: {path}")
+    return str(path)
+
+
 def _installed_record(store: RunnerStore, state: dict[str, Any], plugin_id: str) -> dict[str, Any]:
     rec = next(
         (
@@ -152,6 +175,7 @@ def public_instance(
         "chavanni_url": str(rec.get("chavanni_url") or ""),
         "extension_id": str(rec.get("extension_id") or ""),
         "declared_env": declared,
+        "workdir": rec.get("workdir"),
         "env_set": env_set,
         "has_token": bool(secrets.get("CHAVANNI_TOKEN")),
         "desired_state": str(rec.get("desired_state") or "stopped"),
@@ -200,6 +224,7 @@ def add_instance(
     extension_id: str,
     token: str,
     env: Mapping[str, object] | None = None,
+    workdir: object = None,
 ) -> dict[str, Any]:
     clean_name = _clean_name(name)
     clean_plugin = str(plugin_id or "").strip()
@@ -209,6 +234,7 @@ def add_instance(
     ext_id = _clean_extension_id(extension_id)
     clean_token = _clean_token(token, required=True)
     assert clean_token is not None
+    clean_dir = _clean_workdir(workdir)
     with store._file_lock():
         state = store._load_locked()
         plugin = _installed_record(store, state, clean_plugin)
@@ -227,6 +253,8 @@ def add_instance(
             "created_at": now,
             "updated_at": now,
         }
+        if clean_dir is not None:
+            rec["workdir"] = clean_dir
         store.write_instance_env(instance_id, secrets)
         state.setdefault("instances", []).append(rec)
         try:
@@ -246,6 +274,7 @@ def update_instance(
     extension_id: object = None,
     token: object = None,
     env: object = None,
+    workdir: object = UNSET,
 ) -> dict[str, Any]:
     with store._file_lock():
         state = store._load_locked()
@@ -260,27 +289,30 @@ def update_instance(
                 new_secrets["CHAVANNI_TOKEN"] = clean_token
         if not new_secrets.get("CHAVANNI_TOKEN"):
             raise RunnerError("Instance has no Chavanni token; provide a token.")
-        updates = False
         if name is not None:
             clean_name = _clean_name(name)
             if clean_name != rec.get("name"):
                 rec["name"] = clean_name
-                updates = True
         if chavanni_url is not None:
             url = _clean_url(chavanni_url)
             if url != rec.get("chavanni_url"):
                 rec["chavanni_url"] = url
-                updates = True
         if extension_id is not None:
             ext_id = _clean_extension_id(extension_id)
             if ext_id != rec.get("extension_id"):
                 rec["extension_id"] = ext_id
-                updates = True
+        clean_dir = UNSET
+        if workdir is not UNSET:
+            clean_dir = _clean_workdir(workdir)
         secrets_changed = new_secrets != old_secrets
         if secrets_changed:
             store.write_instance_env(instance_id, new_secrets)
-        if updates or secrets_changed:
-            rec["updated_at"] = utc_now()
+        if workdir is not UNSET:
+            if clean_dir is None:
+                rec.pop("workdir", None)
+            else:
+                rec["workdir"] = clean_dir
+        rec["updated_at"] = utc_now()
         try:
             store._save_locked(state)
         except BaseException:
