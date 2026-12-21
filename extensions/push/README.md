@@ -17,6 +17,8 @@ Delivered files move to `done/<name>` with `<name>.receipt.json` beside them. Fi
 
 Use `--convert zerodha` or `--convert groww` to convert matching files to the standard statement JSON first (requires `submit:statements`). Re-pushing a file already uploaded manually returns a duplicate receipt and adds nothing.
 
+When using the optional runner, install the **Push CLI & folder watcher** plugin, create a tool instance with your Chavanni URL/token (and `CHAVANNI_GROWW_ACCOUNT_ID` if converting), and use **Run** for the basic command or run `chavanni-push` directly for file arguments. See [Runner docs](../../docs/runner.md).
+
 ## Docker
 
 ```bash

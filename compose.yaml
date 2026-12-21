@@ -1,0 +1,17 @@
+# Optional local runner example. Uses host networking so the loopback-only runner
+# UI/API is reachable at http://127.0.0.1:4310 without exposing it to your LAN.
+# Requires host networking support (Linux, or Docker Desktop with host networking enabled).
+services:
+  runner:
+    build: .
+    image: chavanni-extensions:local
+    network_mode: host
+    environment:
+      CHAVANNI_RUNNER_HOME: /data
+      CHAVANNI_RUNNER_PORT: "4310"
+    volumes:
+      - runner-data:/data
+    restart: unless-stopped
+
+volumes:
+  runner-data:

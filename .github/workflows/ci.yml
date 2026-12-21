@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Chavanni core git ref to build the disposable test image from
+        required: false
+        default: main
 
 jobs:
   unit:
@@ -16,19 +21,29 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: chavanni-extensions validate
+      - run: chavanni-runner --help
       - run: pytest -q --ignore=tests/test_e2e.py
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHAVANNI_CORE_REF: ${{ inputs.core_ref || 'main' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check out matching Chavanni core
+        uses: actions/checkout@v4
+        with:
+          repository: shantanugoel/chavanni
+          ref: ${{ env.CHAVANNI_CORE_REF }}
+          path: core
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - name: Pull Chavanni image
-        run: docker pull ghcr.io/shantanugoel/chavanni:main
+      - name: Build matching Chavanni image
+        run: docker build -t chavanni-core:ci core
       - name: End-to-end against disposable Chavanni instance
         env:
-          CHAVANNI_DOCKER_IMAGE: ghcr.io/shantanugoel/chavanni:main
+          CHAVANNI_DOCKER_IMAGE: chavanni-core:ci
         run: pytest -q tests/test_e2e.py

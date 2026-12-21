@@ -12,6 +12,18 @@ First-party extensions for [Chavanni](https://github.com/shantanugoel/chavanni),
 
 Each extension lives in its own folder under `extensions/<name>/` with its manifest, `runner.json`, README, Dockerfile, code and tests. `chavanni-extensions list` lists bundled extensions and `chavanni-extensions manifest <id>` prints a manifest to paste in Connections; `chavanni-marketplace.json` is the bundled marketplace index (custom marketplaces use the same schema).
 
+## Optional runner
+
+For a guided setup, multiple independent instances and background supervision, start the optional companion:
+
+```bash
+uv run chavanni-runner serve
+```
+
+It opens a local-only UI at `http://127.0.0.1:4310` (the printed URL signs you in) where you can install bundled or custom-marketplace plugins, copy a connection manifest for Chavanni, add one or more instances (each with its own token, scopes, settings and local secret environment) and start/stop them. Automatic checks stay extension-owned and off by default (`auto_check_minutes = 0`); turn them on per instance in **Settings → Connections**. The runner never runs inside or spawns Chavanni, and every extension below still works standalone without it.
+
+See [Runner docs](docs/runner.md) and [Marketplaces and plugin authoring](docs/marketplace.md).
+
 ## Install (2 minutes)
 
 ```bash
@@ -63,12 +75,15 @@ CHAVANNI_DOCKER_IMAGE=ghcr.io/shantanugoel/chavanni:main uv run --extra dev pyte
 
 ## Docker
 
-Build any extension from the repository root; see each extension README for its entry command:
+The root `Dockerfile` builds one image with every bundled command and the runner; `compose.yaml` is an optional host-networked local runner example (Linux, or Docker Desktop with host networking enabled):
 
 ```bash
-docker build -f extensions/push/Dockerfile -t chavanni-push .
-docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$PWD/inbox:/watch" chavanni-push --watch /watch
+docker compose up -d --build
+docker run --rm chavanni-extensions:local chavanni-extensions list
+docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$PWD/inbox:/watch" chavanni-extensions:local chavanni-push --watch /watch
 ```
+
+Per-extension Dockerfiles remain available too; see each extension README for its entry command.
 
 ## License
 
