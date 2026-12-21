@@ -1,4 +1,4 @@
-"""Bundled first-party extension catalogue/CLI and validation."""
+"""Bundled first-party marketplace catalogue, validation and CLI."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _repo_root() -> Path:
 def bundled_root() -> Path | None:
     """Directory holding bundled marketplace/extensions inside an installed wheel, if present."""
     try:
-        base = resources.files("chavanni_ext").joinpath("bundled")
+        base = resources.files("chavanni_marketplace").joinpath("bundled")
         # Traversable may not be a concrete Path; only use it when it is.
         candidate = Path(str(base))
         if candidate.is_dir():
@@ -34,15 +34,19 @@ def marketplace_root() -> Path:
 
 def _root() -> Path:
     installed = bundled_root()
-    if installed is not None and (installed / "marketplace.json").is_file():
+    if installed is not None and (
+        (installed / "chavanni-marketplace.json").is_file()
+        or (installed / "marketplace.json").is_file()
+    ):
         return installed
     return _repo_root()
 
 
 def _marketplace_path() -> Path:
     root = _root()
-    if root == _repo_root():
-        return root / "chavanni-marketplace.json"
+    path = root / "chavanni-marketplace.json"
+    if path.is_file():
+        return path
     return root / "marketplace.json"
 
 
@@ -189,10 +193,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="List bundled extensions")
     p_manifest = sub.add_parser("manifest", help="Print a bundled extension manifest TOML")
     p_manifest.add_argument("id")
-    sub.add_parser("validate", help="Validate the bundled marketplace and manifests")
+    p_validate = sub.add_parser("validate", help="Validate a marketplace directory or the bundled one")
+    p_validate.add_argument("directory", nargs="?", help="Marketplace root (default: bundled/current)")
     args = parser.parse_args(argv)
     if args.command == "validate":
-        errors = validate_catalogue()
+        errors = validate_catalogue(Path(args.directory).resolve() if args.directory else None)
         for err in errors:
             print(err, file=sys.stderr)
         return 1 if errors else 0

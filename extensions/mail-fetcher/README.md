@@ -26,10 +26,10 @@ The retry key hashes the message ID (or the folder + UIDVALIDITY + UID when a ma
 ## Docker
 
 ```bash
-docker build -f extensions/mail_fetcher/Dockerfile -t chavanni-mail .
+docker build -t chavanni-extensions .
 docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
   -e CHAVANNI_IMAP_HOST=imap.gmail.com -e CHAVANNI_IMAP_USER=you@example.com \
-  -e CHAVANNI_IMAP_PASSWORD=app-password chavanni-mail --listen
+  -e CHAVANNI_IMAP_PASSWORD=app-password chavanni-extensions chavanni-mail --listen
 ```
 
 Use `--add-host=host.docker.internal:host-gateway` and `CHAVANNI_URL=http://host.docker.internal:8765` if you are not using Linux host networking.

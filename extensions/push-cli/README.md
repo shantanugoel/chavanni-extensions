@@ -22,6 +22,7 @@ When using the optional runner, install the **Push CLI & folder watcher** plugin
 ## Docker
 
 ```bash
-docker build -f extensions/push/Dockerfile -t chavanni-push .
-docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$HOME/statements:/watch" chavanni-push --watch /watch
+docker build -t chavanni-extensions .
+docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$HOME/statements:/watch" \
+  chavanni-extensions chavanni-push --watch /watch
 ```

@@ -20,9 +20,9 @@ from chavanni_ext_mail_fetcher import run_once as mail_run_once
 from disposable import DisposableChavanni, disposable
 
 PAN_PRIMARY = "ABCDE1234F"
-MANIFEST_PUSH = ROOT / "extensions" / "push" / "chavanni-extension.toml"
-MANIFEST_MAIL = ROOT / "extensions" / "mail_fetcher" / "chavanni-extension.toml"
-MANIFEST_CORP = ROOT / "extensions" / "corp_actions" / "chavanni-extension.toml"
+MANIFEST_PUSH = ROOT / "extensions" / "push-cli" / "chavanni-extension.toml"
+MANIFEST_MAIL = ROOT / "extensions" / "mail-fetcher" / "chavanni-extension.toml"
+MANIFEST_CORP = ROOT / "extensions" / "corp-action-proposer" / "chavanni-extension.toml"
 
 
 def _run_module(module: str, args: list[str], env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -30,10 +30,10 @@ def _run_module(module: str, args: list[str], env_extra: dict[str, str] | None =
         **os.environ,
         "PYTHONPATH": os.pathsep.join(str(p) for p in (
             ROOT / "src",
-            ROOT / "extensions" / "push" / "src",
-            ROOT / "extensions" / "mail_fetcher" / "src",
+            ROOT / "extensions" / "push-cli" / "src",
+            ROOT / "extensions" / "mail-fetcher" / "src",
             ROOT / "extensions" / "converters" / "src",
-            ROOT / "extensions" / "corp_actions" / "src",
+            ROOT / "extensions" / "corp-action-proposer" / "src",
         )),
         **(env_extra or {}),
     }

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from chavanni_ext import catalogue
+from chavanni_marketplace import catalogue
 
 
 def test_bundled_catalogue_is_valid_and_has_manifests() -> None:
@@ -61,6 +61,7 @@ def test_catalogue_validation_rejects_malformed_and_unusable_metadata(tmp_path) 
     # Valid fixture with an installed console script passes.
     _write_plugin_fixture(tmp_path)
     assert catalogue.validate_catalogue(tmp_path) == []
+    assert catalogue.main(["validate", str(tmp_path)]) == 0
     # Missing name.
     _write_plugin_fixture(tmp_path / "missing-name", plugin_name="")
     assert any("name" in e for e in catalogue.validate_catalogue(tmp_path / "missing-name"))

@@ -23,8 +23,8 @@ The JSON Schema is served by Chavanni at `GET /api/ext/schema/statement` (requir
 ## Docker
 
 ```bash
-docker build -f extensions/converters/Dockerfile -t chavanni-convert .
-docker run --rm -v "$PWD:/work:ro" chavanni-convert groww /work/groww_stocks_pnl_report.csv > statement.json
+docker build -t chavanni-extensions .
+docker run --rm -v "$PWD:/work:ro" chavanni-extensions chavanni-convert groww /work/groww_stocks_pnl_report.csv > statement.json
 ```
 
 Pass `--account-id` or `CHAVANNI_GROWW_ACCOUNT_ID` as documented above; the converter only prints statement JSON to stdout.

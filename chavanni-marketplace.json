@@ -9,21 +9,21 @@
       "name": "Mail fetcher",
       "version": "0.1.0",
       "description": "Read one IMAP folder and deliver statement attachments to Inbox.",
-      "path": "extensions/mail_fetcher"
+      "path": "extensions/mail-fetcher"
     },
     {
       "id": "corp-action-proposer",
       "name": "Corporate actions",
       "version": "0.1.0",
       "description": "Rule-based price-break and reconcile proposals/cards.",
-      "path": "extensions/corp_actions"
+      "path": "extensions/corp-action-proposer"
     },
     {
       "id": "push-cli",
       "name": "Push CLI & folder watcher",
       "version": "0.1.0",
       "description": "Send files or watch a folder for statements.",
-      "path": "extensions/push"
+      "path": "extensions/push-cli"
     },
     {
       "id": "converters",

@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      - run: python scripts/sync_vendor.py --check
       - run: chavanni-extensions validate
       - run: pytest -q --ignore=tests/test_e2e.py
       - name: Build and smoke-test wheel and sdist
@@ -30,7 +31,15 @@ jobs:
           "$RUNNER_TEMP/wheeltest/bin/pip" install --quiet dist/*.whl
           "$RUNNER_TEMP/wheeltest/bin/chavanni-extensions" validate
           "$RUNNER_TEMP/wheeltest/bin/chavanni-extensions" manifest mail-fetcher
-          tar -tzf dist/*.tar.gz | grep -q 'extensions/mail_fetcher/run.py'
+          "$RUNNER_TEMP/wheeltest/bin/chavanni-extensions" list
+          "$RUNNER_TEMP/wheeltest/bin/python" - <<'PY'
+          import pathlib, subprocess, sys
+          import chavanni_marketplace
+          root = pathlib.Path(chavanni_marketplace.__file__).parent / "bundled" / "extensions"
+          for plugin in ("push-cli", "mail-fetcher", "corp-action-proposer", "converters"):
+              subprocess.run([sys.executable, str(root / plugin / "run.py"), "--help"], cwd="/tmp", check=True)
+          PY
+          tar -tzf dist/*.tar.gz | grep -q 'extensions/mail-fetcher/run.py'
 
   e2e:
     runs-on: ubuntu-latest

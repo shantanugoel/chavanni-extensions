@@ -26,9 +26,9 @@ With **Trust: Review everything** (default), proposals wait in **Inbox → To re
 ## Docker
 
 ```bash
-docker build -f extensions/corp_actions/Dockerfile -t chavanni-corp-actions .
+docker build -t chavanni-extensions .
 docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
-  chavanni-corp-actions --listen
+  chavanni-extensions chavanni-corp-actions --listen
 ```
 
 Use `--add-host=host.docker.internal:host-gateway` and `CHAVANNI_URL=http://host.docker.internal:8765` if you are not using Linux host networking.
