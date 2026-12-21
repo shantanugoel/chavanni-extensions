@@ -31,6 +31,10 @@ class ChavanniError(RuntimeError):
         self.body = body
 
 
+class ChavanniCompatibilityError(RuntimeError):
+    """The extension needs a contract or feature this Chavanni does not support."""
+
+
 def _error_message(detail: Any) -> str:
     if isinstance(detail, dict):
         for key in ("message", "error", "detail"):
@@ -143,6 +147,53 @@ class ChavanniClient:
             message = _error_message(detail) or f"Request failed ({response.status_code})"
             raise ChavanniError(response.status_code, message, detail, body)
         return body
+
+    def connection_info(self) -> dict[str, Any]:
+        """Read this connection's contracts/features/manifest/scopes from Chavanni."""
+        body = self._request("GET", "/api/ext/connection")
+        if not isinstance(body, dict):
+            raise ChavanniError(0, "Chavanni returned invalid connection information.")
+        return body
+
+    def ensure_compatible(self, requires: Sequence[str] = ()) -> dict[str, Any]:
+        """Fail clearly if Chavanni lacks the contract or required feature tokens.
+
+        A 404 from /api/ext/connection means an older Chavanni with base chavanni/1 and no
+        advertised features; extensions needing newer features fail with an actionable error.
+        """
+        try:
+            info = self.connection_info()
+        except ChavanniError as exc:
+            if exc.status != 404:
+                raise
+            info = {"contracts": [CONTRACT], "features": []}
+        contracts_raw = info.get("contracts")
+        contracts = (
+            [str(x) for x in contracts_raw]
+            if isinstance(contracts_raw, list)
+            else [CONTRACT]
+        )
+        if self.contract not in contracts:
+            supported = ", ".join(contracts) if contracts else "none"
+            raise ChavanniCompatibilityError(
+                f"This extension requires contract '{self.contract}', but Chavanni supports "
+                f"{supported}. Update Chavanni or use a compatible extension version."
+            )
+        features_raw = info.get("features")
+        features = (
+            {str(x) for x in features_raw}
+            if isinstance(features_raw, list)
+            else set()
+        )
+        missing = [str(item) for item in requires if str(item) not in features]
+        if missing:
+            raise ChavanniCompatibilityError(
+                "This extension requires Chavanni feature(s) "
+                + ", ".join(missing)
+                + ", which this Chavanni does not advertise. Update Chavanni or use an older "
+                "extension version."
+            )
+        return info
 
     # -- Door 2: ingest ------------------------------------------------------------------
     def submit_file(
@@ -496,13 +547,23 @@ def run_action_loop(
 
 action_loop = run_action_loop
 
+
+def ensure_compatible(
+    client: ChavanniClient, requires: Sequence[str] = ()
+) -> dict[str, Any]:
+    """Convenience wrapper around ChavanniClient.ensure_compatible()."""
+    return client.ensure_compatible(requires)
+
+
 __all__ = [
     "CONTRACT",
     "ChavanniClient",
+    "ChavanniCompatibilityError",
     "ChavanniError",
     "ACTION_LOOP_WAIT",
     "action_loop",
     "auto_check_interval_seconds",
+    "ensure_compatible",
     "file_retry_key",
     "run_action_loop",
 ]

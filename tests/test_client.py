@@ -8,7 +8,9 @@ import pytest
 
 from chavanni_ext.client import (
     ChavanniClient,
+    ChavanniCompatibilityError,
     ChavanniError,
+    ensure_compatible,
     file_retry_key,
     run_action_loop,
 )
@@ -521,3 +523,48 @@ def test_action_loop_transient_settings_failure_preserves_previous_interval() ->
     )
     assert runs == [60.0]
     assert any("keeping previous setting" in line for line in logs)
+
+
+def test_ensure_compatible_reads_connection_features_and_old_chavanni_fallback() -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.headers))
+        if request.url.path == "/api/ext/connection":
+            return httpx.Response(
+                200,
+                json={
+                    "contracts": ["chavanni/1"],
+                    "features": ["actions.long_poll", "reports.cards"],
+                    "manifest_sha256": "abc",
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    with _client(handler) as client:
+        info = client.ensure_compatible(["actions.long_poll"])
+        assert info["manifest_sha256"] == "abc"
+        assert ensure_compatible(client, ["reports.cards"])["features"] == [
+            "actions.long_poll",
+            "reports.cards",
+        ]
+        with pytest.raises(ChavanniCompatibilityError, match="future.feature"):
+            client.ensure_compatible(["future.feature"])
+        assert calls[0]["authorization"] == "Bearer chv_token"
+        assert calls[0]["chavanni-contract"] == "chavanni/1"
+        assert calls[0]["chavanni-extension"] == "demo-ext/0.2.0"
+
+    def old_core(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    with _client(old_core) as client:
+        assert client.ensure_compatible([])["features"] == []
+        with pytest.raises(ChavanniCompatibilityError, match="actions.long_poll"):
+            client.ensure_compatible(["actions.long_poll"])
+
+    def unsupported_contract(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"contracts": ["chavanni/2"], "features": []})
+
+    with _client(unsupported_contract) as client:
+        with pytest.raises(ChavanniCompatibilityError, match="contract"):
+            client.ensure_compatible([])

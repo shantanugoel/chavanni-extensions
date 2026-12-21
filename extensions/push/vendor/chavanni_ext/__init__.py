@@ -3,8 +3,10 @@
 from chavanni_ext.client import (
     CONTRACT,
     ChavanniClient,
+    ChavanniCompatibilityError,
     ChavanniError,
     action_loop,
+    ensure_compatible,
     file_retry_key,
     run_action_loop,
 )
@@ -12,8 +14,10 @@ from chavanni_ext.client import (
 __all__ = [
     "CONTRACT",
     "ChavanniClient",
+    "ChavanniCompatibilityError",
     "ChavanniError",
     "action_loop",
+    "ensure_compatible",
     "file_retry_key",
     "run_action_loop",
 ]
