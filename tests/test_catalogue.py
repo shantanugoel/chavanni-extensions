@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from chavanni_marketplace import catalogue
 
 
@@ -117,6 +119,24 @@ def test_catalogue_validation_rejects_malformed_and_unusable_metadata(tmp_path) 
         "symbolic link" in error
         for error in catalogue.validate_catalogue(root_link)
     )
+    # ".".path is not a valid relative plugin path.
+    dot_path = tmp_path / "dot-path"
+    _write_plugin_fixture(dot_path)
+    index = dot_path / "chavanni-marketplace.json"
+    data = json.loads(index.read_text())
+    data["plugins"][0]["path"] = "."
+    index.write_text(json.dumps(data))
+    assert any(
+        "relative" in error or "inside" in error
+        for error in catalogue.validate_catalogue(dot_path)
+    )
+    # A FIFO fallback index is rejected as a non-regular file without hanging.
+    fifo_root = tmp_path / "fifo-index"
+    _write_plugin_fixture(fifo_root)
+    (fifo_root / "chavanni-marketplace.json").unlink()
+    os.mkfifo(fifo_root / "marketplace.json")
+    fifo_errors = catalogue.validate_catalogue(fifo_root)
+    assert any("regular file" in error for error in fifo_errors), fifo_errors
     # Array JSON structures must not crash validation.
     root = tmp_path / "array-market"
     root.mkdir()

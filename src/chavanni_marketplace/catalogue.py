@@ -56,7 +56,7 @@ def _safe_plugin_folder(root: Path, rel: str, plugin_id: str) -> tuple[Path | No
     if not rel or rel.startswith("/") or "\\" in rel or rel.startswith("~"):
         return None, [f"{plugin_id}: path must be relative and inside the marketplace ({rel!r})"]
     parts = Path(rel).parts
-    if any(part in ("", ".", "..") for part in parts):
+    if not parts or any(part in ("", ".", "..") for part in parts):
         return None, [f"{plugin_id}: path must stay inside the marketplace ({rel!r})"]
     current = root
     for part in parts:
@@ -117,17 +117,37 @@ def manifest_text(plugin_id: str) -> str:
     raise KeyError(f"Unknown plugin id '{plugin_id}'")
 
 
+def _marketplace_index_for_validation(root: Path) -> tuple[Path, str | None]:
+    for name in ("chavanni-marketplace.json", "marketplace.json"):
+        path = root / name
+        if path.is_symlink():
+            return path, "marketplace index must not be a symbolic link"
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            return path, f"marketplace index is unreadable: {exc}"
+        if not stat.S_ISREG(info.st_mode):
+            return path, "marketplace index must be a regular file"
+        return path, None
+    return root / "chavanni-marketplace.json", None
+
+
 def validate_catalogue(repo_root: Path | None = None) -> list[str]:
     root = repo_root or _root()
     repo = repo_root or _repo_root()
     errors: list[str] = []
     if root.is_symlink():
         return ["marketplace root must not be a symbolic link"]
-    market_path = root / "chavanni-marketplace.json"
-    if not market_path.is_file():
-        market_path = root / "marketplace.json"
-    if market_path.is_symlink():
-        return ["marketplace index must not be a symbolic link"]
+    try:
+        if not root.is_dir():
+            return ["marketplace root is not a directory"]
+    except OSError as exc:
+        return [f"marketplace root is unreadable: {exc}"]
+    market_path, index_error = _marketplace_index_for_validation(root)
+    if index_error:
+        return [index_error]
     try:
         market = json.loads(market_path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001
