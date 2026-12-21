@@ -94,6 +94,29 @@ def test_catalogue_validation_rejects_malformed_and_unusable_metadata(tmp_path) 
     errors = catalogue.validate_catalogue(symlink_meta)
     assert any("symbolic link" in error for error in errors)
     assert not any("chavanni-extension.toml" in error and "symbolic link" not in error for error in errors)
+    # Intermediate plugin paths, index and marketplace root symlinks are rejected like the runner.
+    intermediate = tmp_path / "intermediate-link"
+    _write_plugin_fixture(intermediate)
+    (intermediate / "extensions").rename(intermediate / "real-extensions")
+    os.symlink("real-extensions", intermediate / "extensions")
+    assert any(
+        "symbolic link" in error
+        for error in catalogue.validate_catalogue(intermediate)
+    )
+    index_link = tmp_path / "index-link"
+    _write_plugin_fixture(index_link)
+    (index_link / "chavanni-marketplace.json").rename(index_link / "real-index.json")
+    os.symlink("real-index.json", index_link / "chavanni-marketplace.json")
+    assert any(
+        "symbolic link" in error
+        for error in catalogue.validate_catalogue(index_link)
+    )
+    root_link = tmp_path / "root-link"
+    os.symlink(index_link, root_link)
+    assert any(
+        "symbolic link" in error
+        for error in catalogue.validate_catalogue(root_link)
+    )
     # Array JSON structures must not crash validation.
     root = tmp_path / "array-market"
     root.mkdir()

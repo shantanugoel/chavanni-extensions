@@ -52,6 +52,28 @@ def _marketplace_path() -> Path:
     return root / "marketplace.json"
 
 
+def _safe_plugin_folder(root: Path, rel: str, plugin_id: str) -> tuple[Path | None, list[str]]:
+    if not rel or rel.startswith("/") or "\\" in rel or rel.startswith("~"):
+        return None, [f"{plugin_id}: path must be relative and inside the marketplace ({rel!r})"]
+    parts = Path(rel).parts
+    if any(part in ("", ".", "..") for part in parts):
+        return None, [f"{plugin_id}: path must stay inside the marketplace ({rel!r})"]
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            return None, [f"{plugin_id}: path must not contain symbolic links ({rel!r})"]
+    try:
+        resolved = current.resolve()
+        if root.resolve() not in resolved.parents and resolved != root.resolve():
+            return None, [f"{plugin_id}: path must be a directory inside the repository ({rel!r})"]
+    except OSError as exc:
+        return None, [f"{plugin_id}: could not resolve path {rel!r}: {exc}"]
+    if not current.is_dir():
+        return None, [f"{plugin_id}: path must be a directory inside the repository ({rel!r})"]
+    return current, []
+
+
 def _validate_tree_links(folder: Path, plugin_id: str) -> list[str]:
     errors: list[str] = []
     for base, dirs, files in os.walk(folder, followlinks=False):
@@ -99,9 +121,13 @@ def validate_catalogue(repo_root: Path | None = None) -> list[str]:
     root = repo_root or _root()
     repo = repo_root or _repo_root()
     errors: list[str] = []
+    if root.is_symlink():
+        return ["marketplace root must not be a symbolic link"]
     market_path = root / "chavanni-marketplace.json"
     if not market_path.is_file():
         market_path = root / "marketplace.json"
+    if market_path.is_symlink():
+        return ["marketplace index must not be a symbolic link"]
     try:
         market = json.loads(market_path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001
@@ -146,13 +172,9 @@ def validate_catalogue(repo_root: Path | None = None) -> list[str]:
         if not pid or pid in seen:
             errors.append(f"duplicate or empty plugin id '{pid}'")
         seen.add(pid)
-        raw_folder = root / rel if rel else Path()
-        if not rel or raw_folder.is_symlink():
-            errors.append(f"{pid}: path must be a real directory inside the repository ({rel!r})")
-            continue
-        folder = raw_folder.resolve()
-        if not folder.is_dir() or root.resolve() not in folder.parents:
-            errors.append(f"{pid}: path must be a directory inside the repository ({rel!r})")
+        folder, path_errors = _safe_plugin_folder(root, rel, pid)
+        if folder is None:
+            errors.extend(path_errors)
             continue
         tree_errors = _validate_tree_links(folder, pid)
         if tree_errors:
@@ -226,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     p_validate.add_argument("directory", nargs="?", help="Marketplace root (default: bundled/current)")
     args = parser.parse_args(argv)
     if args.command == "validate":
-        errors = validate_catalogue(Path(args.directory).resolve() if args.directory else None)
+        errors = validate_catalogue(Path(args.directory).expanduser() if args.directory else None)
         for err in errors:
             print(err, file=sys.stderr)
         return 1 if errors else 0
