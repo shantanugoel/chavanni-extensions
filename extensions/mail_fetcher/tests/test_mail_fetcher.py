@@ -3,7 +3,7 @@ from __future__ import annotations
 from email.message import EmailMessage
 
 from chavanni_ext.client import ChavanniError
-from chavanni_ext.mail_fetcher import Attachment, run_once
+from chavanni_ext_mail_fetcher import Attachment, run_once
 
 
 def _raw_mail(sender: str = "statements@camsonline.com", filename: str = "CAS.pdf") -> bytes:
@@ -152,7 +152,7 @@ def test_partial_failure_does_not_mark_seen_and_retry_is_idempotent(monkeypatch)
 
 
 def test_sender_allowlist_matches_address_domain_not_display_name() -> None:
-    from chavanni_ext.mail_fetcher import _sender_allowed
+    from chavanni_ext_mail_fetcher import _sender_allowed
 
     assert _sender_allowed("Owner <statements@camsonline.com>", ["camsonline.com"])
     assert not _sender_allowed("Old <x@sub.camsonline.com>", ["camsonline.com"]) is False  # subdomain allowed
@@ -169,7 +169,7 @@ def test_attachment_dataclass_retry_key_uses_message_and_content() -> None:
 
 
 def test_missing_message_id_fallback_uses_folder_uidvalidity_and_uid(monkeypatch) -> None:
-    from chavanni_ext.mail_fetcher import fetch_new_attachments
+    from chavanni_ext_mail_fetcher import fetch_new_attachments
 
     class NoIdImap(FakeImap):
         instances = []

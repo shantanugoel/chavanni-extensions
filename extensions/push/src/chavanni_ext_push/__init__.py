@@ -48,7 +48,7 @@ def submit_one(
     raw = path.read_bytes()
     convertible = path.suffix.lower() in (".csv", ".xlsx", ".xls")
     if convert and convertible:
-        from chavanni_ext.converters import convert_file
+        from chavanni_ext_converters import convert_file
 
         statement = convert_file(convert, path)
         return client.submit_statement(

@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from chavanni_ext.converters.groww import convert_groww
-from chavanni_ext.converters.zerodha import convert_zerodha
+from chavanni_ext_converters.groww import convert_groww
+from chavanni_ext_converters.zerodha import convert_zerodha
 
 Converter = Callable[[bytes, str], dict[str, Any]]
 

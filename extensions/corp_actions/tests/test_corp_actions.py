@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from chavanni_ext.corp_actions import (
+from chavanni_ext_corp_actions import (
     detect_price_breaks,
     propose_price_breaks,
     publish_cards,

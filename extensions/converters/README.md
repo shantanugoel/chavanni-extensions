@@ -10,8 +10,8 @@ Turn broker exports into the versioned **standard Chavanni statement JSON** (`fo
 ## CLI
 
 ```bash
-uv run chavanni-convert zerodha tests/fixtures/zerodha_tradebook_sample.csv > statement.json
-uv run chavanni-convert groww tests/fixtures/groww_stocks_pnl_report.csv --account-id YOUR_CLIENT_ID -o groww.json
+uv run chavanni-convert zerodha extensions/converters/tests/fixtures/zerodha_tradebook_sample.csv > statement.json
+uv run chavanni-convert groww extensions/converters/tests/fixtures/groww_stocks_pnl_report.csv --account-id YOUR_CLIENT_ID -o groww.json
 ```
 
 Submit the JSON with a `submit:statements` token (or push through the watcher with `chavanni-push --convert groww file.csv`). In Chavanni, open **Inbox → To review** to confirm the owner PAN and commit.

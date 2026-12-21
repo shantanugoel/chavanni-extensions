@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from chavanni_ext.converters import CONVERTERS, convert_file
+from chavanni_ext_converters import CONVERTERS, convert_file
 
 
 def main(argv: list[str] | None = None) -> int:

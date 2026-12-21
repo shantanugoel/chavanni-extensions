@@ -15,14 +15,47 @@ dependencies = ["httpx>=0.27.0", "openpyxl>=3.1.5"]
 dev = ["pytest>=8.3.0"]
 
 [project.scripts]
-chavanni-push = "chavanni_ext.push:main"
-chavanni-mail = "chavanni_ext.mail_fetcher:main"
-chavanni-convert = "chavanni_ext.converters.cli:main"
-chavanni-corp-actions = "chavanni_ext.corp_actions:main"
+chavanni-push = "chavanni_ext_push:main"
+chavanni-mail = "chavanni_ext_mail_fetcher:main"
+chavanni-convert = "chavanni_ext_converters.cli:main"
+chavanni-corp-actions = "chavanni_ext_corp_actions:main"
+chavanni-extensions = "chavanni_ext.catalogue:main"
+chavanni-runner = "chavanni_runner.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/chavanni_ext", "src/chavanni_ext/converters", "src/chavanni_ext/push", "src/chavanni_ext/mail_fetcher", "src/chavanni_ext/corp_actions"]
+packages = [
+  "src/chavanni_ext",
+  "src/chavanni_runner",
+  "extensions/push/src/chavanni_ext_push",
+  "extensions/mail_fetcher/src/chavanni_ext_mail_fetcher",
+  "extensions/converters/src/chavanni_ext_converters",
+  "extensions/corp_actions/src/chavanni_ext_corp_actions",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"chavanni-marketplace.json" = "chavanni_runner/bundled/marketplace.json"
+"extensions/push/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/push/chavanni-extension.toml"
+"extensions/push/runner.json" = "chavanni_runner/bundled/extensions/push/runner.json"
+"extensions/mail_fetcher/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/mail_fetcher/chavanni-extension.toml"
+"extensions/mail_fetcher/runner.json" = "chavanni_runner/bundled/extensions/mail_fetcher/runner.json"
+"extensions/converters/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/converters/chavanni-extension.toml"
+"extensions/converters/runner.json" = "chavanni_runner/bundled/extensions/converters/runner.json"
+"extensions/corp_actions/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/corp_actions/chavanni-extension.toml"
+"extensions/corp_actions/runner.json" = "chavanni_runner/bundled/extensions/corp_actions/runner.json"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/extensions",
+  "/tests",
+  "/scripts",
+  "/chavanni-marketplace.json",
+  "/pyproject.toml",
+  "/README.md",
+  "/LICENSE",
+  "/.github",
+]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "extensions"]
 addopts = "-q"

@@ -1,0 +1,9 @@
+{
+  "schema": "chavanni-runner-plugin/1",
+  "mode": "service",
+  "command": [
+    "chavanni-corp-actions",
+    "--listen"
+  ],
+  "env": []
+}

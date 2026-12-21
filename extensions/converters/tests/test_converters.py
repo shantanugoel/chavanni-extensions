@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 
-from conftest import FIXTURES
-from chavanni_ext.converters import convert_file, convert_groww, convert_zerodha
+from pathlib import Path
+
+from chavanni_ext_converters import convert_file, convert_groww, convert_zerodha
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def _check_statement_shape(statement: dict) -> None:

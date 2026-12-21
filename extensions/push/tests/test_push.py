@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 from chavanni_ext.client import ChavanniClient, ChavanniError
-from chavanni_ext.push import submit_one, watch_folder
+from chavanni_ext_push import submit_one, watch_folder
 
 
 class FakeCore:

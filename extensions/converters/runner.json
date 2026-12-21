@@ -1,0 +1,9 @@
+{
+  "schema": "chavanni-runner-plugin/1",
+  "mode": "tool",
+  "command": [
+    "chavanni-convert"
+  ],
+  "env": [],
+  "usage": "chavanni-convert <zerodha|groww> <file>"
+}

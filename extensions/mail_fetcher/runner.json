@@ -1,0 +1,12 @@
+{
+  "schema": "chavanni-runner-plugin/1",
+  "mode": "service",
+  "command": [
+    "chavanni-mail",
+    "--listen"
+  ],
+  "env": [
+    "CHAVANNI_IMAP_USER",
+    "CHAVANNI_IMAP_PASSWORD"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "chavanni-runner-plugin/1",
+  "mode": "tool",
+  "command": [
+    "chavanni-push"
+  ],
+  "env": [],
+  "usage": "chavanni-push [--watch] <file-or-folder>"
+}

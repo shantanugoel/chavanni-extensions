@@ -15,8 +15,8 @@ import pytest
 
 from conftest import FIXTURES, ROOT
 from chavanni_ext.client import ChavanniClient, ChavanniError
-from chavanni_ext.converters import convert_file
-from chavanni_ext.mail_fetcher import run_once as mail_run_once
+from chavanni_ext_converters import convert_file
+from chavanni_ext_mail_fetcher import run_once as mail_run_once
 from disposable import DisposableChavanni, disposable
 
 PAN_PRIMARY = "ABCDE1234F"
@@ -28,7 +28,13 @@ MANIFEST_CORP = ROOT / "extensions" / "corp_actions" / "chavanni-extension.toml"
 def _run_module(module: str, args: list[str], env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
-        "PYTHONPATH": str(ROOT / "src"),
+        "PYTHONPATH": os.pathsep.join(str(p) for p in (
+            ROOT / "src",
+            ROOT / "extensions" / "push" / "src",
+            ROOT / "extensions" / "mail_fetcher" / "src",
+            ROOT / "extensions" / "converters" / "src",
+            ROOT / "extensions" / "corp_actions" / "src",
+        )),
         **(env_extra or {}),
     }
     return subprocess.run(
@@ -167,7 +173,7 @@ def test_push_cli_durable_retry_restart_and_manual_dedup() -> None:
         inbox.write_bytes(csv_raw)
         try:
             env = {"CHAVANNI_URL": instance.url, "CHAVANNI_TOKEN": token}
-            first = _run_module("chavanni_ext.push", [str(inbox)], env)
+            first = _run_module("chavanni_ext_push", [str(inbox)], env)
             assert first.returncode == 0, first.stderr
             receipt_id = first.stdout.split()[0].rstrip(":")
             client = instance.client(reg)
@@ -175,7 +181,7 @@ def test_push_cli_durable_retry_restart_and_manual_dedup() -> None:
             assert applied["status"] == "applied"
             assert applied["detail"].startswith("Import committed")
             # Re-pushing the same bytes returns the same receipt, not a new import.
-            second = _run_module("chavanni_ext.push", [str(inbox)], env)
+            second = _run_module("chavanni_ext_push", [str(inbox)], env)
             assert second.returncode == 0, second.stderr
             assert second.stdout.startswith(receipt_id)
             assert client.get_receipt(receipt_id)["status"] == "applied"
@@ -295,7 +301,7 @@ def test_corporate_action_proposer_preview_choice_duplicate_undo_and_reconcile_c
         )
         reg = instance.create_extension(MANIFEST_CORP, name="Corp actions")
         env = {"CHAVANNI_URL": instance.url, "CHAVANNI_TOKEN": reg["token"]}
-        run = _run_module("chavanni_ext.corp_actions", ["--once"], env)
+        run = _run_module("chavanni_ext_corp_actions", ["--once"], env)
         assert run.returncode == 0, run.stderr
         item = _wait_review_item(
             instance, lambda it: it["kind"] == "change_set" and it["status"] == "needs_review"
@@ -330,7 +336,7 @@ def test_corporate_action_proposer_preview_choice_duplicate_undo_and_reconcile_c
         detail = instance.owner("GET", f"/api/holdings/{instrument_id}")
         assert float(detail["holding"]["units"]) == 10.0
         # Running again returns the same receipt and does not reopen the action.
-        again = _run_module("chavanni_ext.corp_actions", ["--once"], env)
+        again = _run_module("chavanni_ext_corp_actions", ["--once"], env)
         assert again.returncode == 0, again.stderr
         assert not [
             it for it in instance.inbox_items()
@@ -377,7 +383,7 @@ def test_corporate_action_proposer_preview_choice_duplicate_undo_and_reconcile_c
             "VALUES (?, ?, ?, '2026-11-30', '10', 'cas_pdf')",
             (file_id, account_id, instrument_id),
         )
-        third = _run_module("chavanni_ext.corp_actions", ["--once"], env)
+        third = _run_module("chavanni_ext_corp_actions", ["--once"], env)
         assert third.returncode == 0, third.stderr
         cards = instance.owner(
             "GET", f"/api/extension-cards?attach_type=holding&attach_id={instrument_id}"

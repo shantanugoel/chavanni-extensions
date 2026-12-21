@@ -1,0 +1,204 @@
+"""Bundled first-party extension catalogue/CLI and validation."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from importlib import metadata, resources
+from pathlib import Path
+from typing import Any
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def bundled_root() -> Path | None:
+    """Directory holding bundled marketplace/extensions inside an installed wheel, if present."""
+    try:
+        base = resources.files("chavanni_runner").joinpath("bundled")
+        # Traversable may not be a concrete Path; only use it when it is.
+        candidate = Path(str(base))
+        if candidate.is_dir():
+            return candidate
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _root() -> Path:
+    installed = bundled_root()
+    if installed is not None and (installed / "marketplace.json").is_file():
+        return installed
+    return _repo_root()
+
+
+def _marketplace_path() -> Path:
+    root = _root()
+    if root == _repo_root():
+        return root / "chavanni-marketplace.json"
+    return root / "marketplace.json"
+
+
+def load_marketplace() -> dict[str, Any]:
+    path = _marketplace_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != "chavanni-marketplace/1":
+        raise ValueError("Unsupported marketplace index (expected schema chavanni-marketplace/1).")
+    if not isinstance(data.get("plugins"), list):
+        raise ValueError("Marketplace index plugins must be a list.")
+    return data
+
+
+def manifest_text(plugin_id: str) -> str:
+    market = load_marketplace()
+    for plugin in market.get("plugins", []):
+        if plugin.get("id") == plugin_id:
+            rel = plugin.get("path")
+            if not isinstance(rel, str) or not rel:
+                break
+            path = _root() / rel / "chavanni-extension.toml"
+            if path.is_file():
+                return path.read_text(encoding="utf-8")
+            break
+    raise KeyError(f"Unknown plugin id '{plugin_id}'")
+
+
+def validate_catalogue(repo_root: Path | None = None) -> list[str]:
+    root = repo_root or _root()
+    repo = repo_root or _repo_root()
+    errors: list[str] = []
+    market_path = root / "chavanni-marketplace.json"
+    if not market_path.is_file():
+        market_path = root / "marketplace.json"
+    try:
+        market = json.loads(market_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return [f"marketplace index: {exc}"]
+    if not isinstance(market, dict) or market.get("schema") != "chavanni-marketplace/1":
+        errors.append("marketplace index: schema must be chavanni-marketplace/1")
+    if not isinstance(market, dict):
+        return errors
+    scripts: set[str] = set()
+    pyproject = repo / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            if not isinstance(project, dict):
+                return [*errors, "pyproject.toml must be a TOML table"]
+            scripts = set((project.get("project", {}).get("scripts") or {}).keys())
+        except Exception as exc:  # noqa: BLE001
+            return [*errors, f"pyproject.toml: {exc}"]
+    if not scripts:
+        try:
+            scripts = {
+                ep.name
+                for ep in metadata.entry_points(group="console_scripts")
+            }
+        except Exception:  # noqa: BLE001
+            scripts = set()
+    seen: set[str] = set()
+    plugins = market.get("plugins")
+    if not isinstance(plugins, list) or not plugins:
+        errors.append("marketplace: plugins must be a non-empty list")
+        plugins = []
+    for entry in plugins:
+        if not isinstance(entry, dict):
+            errors.append("marketplace plugin entry must be an object")
+            continue
+        pid = str(entry.get("id") or "")
+        version = str(entry.get("version") or "")
+        rel = str(entry.get("path") or "")
+        plugin_name = entry.get("name")
+        if not isinstance(plugin_name, str) or not plugin_name.strip():
+            errors.append(f"{pid or 'plugin'}: marketplace entry needs a non-empty name")
+        if not pid or pid in seen:
+            errors.append(f"duplicate or empty plugin id '{pid}'")
+        seen.add(pid)
+        folder = (root / rel).resolve()
+        if not rel or not folder.is_dir() or root.resolve() not in folder.parents:
+            errors.append(f"{pid}: path must be a directory inside the repository ({rel!r})")
+            continue
+        manifest_path = folder / "chavanni-extension.toml"
+        runner_path = folder / "runner.json"
+        if not manifest_path.is_file():
+            errors.append(f"{pid}: missing {manifest_path}")
+            continue
+        if not runner_path.is_file():
+            errors.append(f"{pid}: missing {runner_path}")
+            continue
+        try:
+            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{pid}: invalid manifest TOML: {exc}")
+            continue
+        if not isinstance(manifest, dict):
+            errors.append(f"{pid}: manifest TOML must be a table")
+            continue
+        if manifest.get("id") != pid:
+            errors.append(f"{pid}: manifest id is {manifest.get('id')!r}")
+        if manifest.get("version") != version:
+            errors.append(f"{pid}: manifest version {manifest.get('version')!r} != marketplace {version!r}")
+        if manifest.get("contract") != "chavanni/1":
+            errors.append(f"{pid}: contract must be chavanni/1")
+        try:
+            meta = json.loads(runner_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{pid}: invalid runner.json: {exc}")
+            continue
+        if not isinstance(meta, dict):
+            errors.append(f"{pid}: runner.json must contain an object")
+            continue
+        if meta.get("schema") != "chavanni-runner-plugin/1":
+            errors.append(f"{pid}: runner.json schema must be chavanni-runner-plugin/1")
+        mode = meta.get("mode")
+        if mode not in ("service", "tool"):
+            errors.append(f"{pid}: runner.json mode must be service or tool")
+        cmd = meta.get("command")
+        if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
+            errors.append(f"{pid}: runner.json command must be a non-empty string list")
+        elif scripts and cmd[0] not in scripts:
+            errors.append(f"{pid}: command {cmd[0]!r} is not a registered console script")
+        if mode == "tool":
+            usage = meta.get("usage")
+            if not isinstance(usage, str) or not usage.strip():
+                errors.append(f"{pid}: tool runner.json needs a non-empty usage string")
+        env = meta.get("env")
+        if not isinstance(env, list) or not all(isinstance(x, str) and x for x in env):
+            errors.append(f"{pid}: runner.json env must be a string list")
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="chavanni-extensions",
+        description="List or read bundled Chavanni extension manifests.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list", help="List bundled extensions")
+    p_manifest = sub.add_parser("manifest", help="Print a bundled extension manifest TOML")
+    p_manifest.add_argument("id")
+    sub.add_parser("validate", help="Validate the bundled marketplace and manifests")
+    args = parser.parse_args(argv)
+    if args.command == "validate":
+        errors = validate_catalogue()
+        for err in errors:
+            print(err, file=sys.stderr)
+        return 1 if errors else 0
+    if args.command == "manifest":
+        try:
+            print(manifest_text(args.id), end="")
+        except KeyError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
+    market = load_marketplace()
+    for plugin in market.get("plugins", []):
+        print(f"{plugin['id']}\t{plugin['version']}\t{plugin['name']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

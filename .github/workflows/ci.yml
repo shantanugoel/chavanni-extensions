@@ -15,7 +15,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: pytest -q tests/test_client.py tests/test_converters.py tests/test_push.py tests/test_mail_fetcher.py tests/test_corp_actions.py
+      - run: chavanni-extensions validate
+      - run: pytest -q tests/test_client.py tests/test_catalogue.py extensions/*/tests
 
   e2e:
     runs-on: ubuntu-latest

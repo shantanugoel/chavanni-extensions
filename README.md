@@ -10,6 +10,8 @@ First-party extensions for [Chavanni](https://github.com/shantanugoel/chavanni),
 | [Corporate-action proposer](extensions/corp_actions/README.md) | Spot price breaks in stored bhavcopy prices and reconcile ratios; propose changes or publish cards, no AI | Read, Change, Show | `chavanni-corp-actions` |
 | AI agents over MCP | Any MCP agent can use `submit_statement`, `propose_change` and `publish_report`; see [docs in Chavanni](https://github.com/shantanugoel/chavanni/blob/main/docs/cli-and-mcp.md) | All four | Chavanni `/mcp` |
 
+Each extension lives in its own folder under `extensions/<name>/` with its manifest, `runner.json`, README, Dockerfile, code and tests. `chavanni-extensions list` lists bundled extensions and `chavanni-extensions manifest <id>` prints a manifest to paste in Connections; `chavanni-marketplace.json` is the bundled marketplace index (custom marketplaces use the same schema).
+
 ## Install (2 minutes)
 
 ```bash
@@ -49,14 +51,14 @@ uv run chavanni-corp-actions --once
 Unit tests need no Chavanni instance:
 
 ```bash
-uv run pytest tests/test_client.py tests/test_converters.py tests/test_push.py tests/test_mail_fetcher.py tests/test_corp_actions.py
+uv run --extra dev pytest tests/test_client.py tests/test_catalogue.py extensions/*/tests
 ```
 
 End-to-end tests start a disposable Chavanni instance from a temporary data folder seeded with demo data. Point them at a binary with `CHAVANNI_BIN`, or at a published image with `CHAVANNI_DOCKER_IMAGE`:
 
 ```bash
-CHAVANNI_BIN=/path/to/chavanni uv run pytest tests/test_e2e.py
-CHAVANNI_DOCKER_IMAGE=ghcr.io/shantanugoel/chavanni:main uv run pytest tests/test_e2e.py
+CHAVANNI_BIN=/path/to/chavanni uv run --extra dev pytest tests/test_e2e.py
+CHAVANNI_DOCKER_IMAGE=ghcr.io/shantanugoel/chavanni:main uv run --extra dev pytest tests/test_e2e.py
 ```
 
 ## Docker
