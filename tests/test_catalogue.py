@@ -83,10 +83,17 @@ def test_catalogue_validation_rejects_malformed_and_unusable_metadata(tmp_path) 
     symlink_root = tmp_path / "symlink-market"
     _write_plugin_fixture(symlink_root)
     os.symlink("/etc/passwd", symlink_root / "extensions" / "fixture" / "leak.txt")
-    assert any(
-        "symbolic link" in error
-        for error in catalogue.validate_catalogue(symlink_root)
-    )
+    errors = catalogue.validate_catalogue(symlink_root)
+    assert any("symbolic link" in error for error in errors)
+    # A symlinked metadata file is reported without reading through the link.
+    symlink_meta = tmp_path / "symlink-meta"
+    _write_plugin_fixture(symlink_meta)
+    manifest = symlink_meta / "extensions" / "fixture" / "chavanni-extension.toml"
+    manifest.unlink()
+    os.symlink("/etc/passwd", manifest)
+    errors = catalogue.validate_catalogue(symlink_meta)
+    assert any("symbolic link" in error for error in errors)
+    assert not any("chavanni-extension.toml" in error and "symbolic link" not in error for error in errors)
     # Array JSON structures must not crash validation.
     root = tmp_path / "array-market"
     root.mkdir()

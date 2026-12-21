@@ -154,7 +154,10 @@ def validate_catalogue(repo_root: Path | None = None) -> list[str]:
         if not folder.is_dir() or root.resolve() not in folder.parents:
             errors.append(f"{pid}: path must be a directory inside the repository ({rel!r})")
             continue
-        errors.extend(_validate_tree_links(folder, pid))
+        tree_errors = _validate_tree_links(folder, pid)
+        if tree_errors:
+            errors.extend(tree_errors)
+            continue
         manifest_path = folder / "chavanni-extension.toml"
         runner_path = folder / "runner.json"
         if not manifest_path.is_file():

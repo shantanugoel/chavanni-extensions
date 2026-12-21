@@ -32,7 +32,8 @@ def test_sync_vendor_discovers_new_plugin_and_detects_stale_copies(tmp_path) -> 
     plugin = tmp_path / "extensions" / "demo"
     (plugin / "src" / "demo").mkdir(parents=True)
     (plugin / "src" / "demo" / "__init__.py").write_text(
-        "from chavanni_ext.client import VALUE\n", encoding="utf-8"
+        "from chavanni_ext.client import VALUE  # trailing comment\n"
+        "import chavanni_ext  # bare import should also be detected\n", encoding="utf-8"
     )
     errors = module.check(tmp_path)
     assert any("vendor/chavanni_ext/client.py: missing" in error for error in errors), errors

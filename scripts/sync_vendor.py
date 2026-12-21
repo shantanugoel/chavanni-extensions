@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import shutil
 import sys
 from pathlib import Path
@@ -56,25 +57,20 @@ def _plugin_imports(plugin: Path, package: str, source: Path) -> bool:
         if not path.is_file() or path.is_symlink() or _inside(path, source):
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, UnicodeError, SyntaxError):
             continue
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("import "):
-                modules = [
-                    part.strip().split(" as ", 1)[0].strip()
-                    for part in stripped[7:].split(",")
-                ]
-                if any(
-                    module == package or module.startswith(package + ".")
-                    for module in modules
-                ):
-                    return True
-            elif stripped.startswith("from "):
-                module = stripped[5:].split(" import ", 1)[0].strip()
-                if module == package or module.startswith(package + "."):
-                    return True
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                modules = [node.module]
+            if any(
+                module == package or module.startswith(package + ".")
+                for module in modules
+            ):
+                return True
     return False
 
 

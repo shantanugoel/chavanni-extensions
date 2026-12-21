@@ -112,9 +112,16 @@ by both the runner and `chavanni-extensions validate`.
 ## 4. Test it
 
 - Unit-test the extension package directly (fixtures and fake clients need no Chavanni).
-- Smoke-test a copied folder from another working directory using an environment that can import
-  the runtime dependencies (`httpx`, `openpyxl`):
-  `cp -r extensions/demo-upload /tmp/demo-upload && (cd /tmp && /path/to/chavanni-extensions/.venv/bin/python /tmp/demo-upload/run.py --help)`.
+- Smoke-test a copied folder from another working directory in an isolated environment that has
+  only the runtime dependencies (`httpx`, `openpyxl`), not this checkout installed; otherwise the
+  checkout's SDK can hide a missing `vendor/` copy:
+
+  ```bash
+  python3 -m venv /tmp/demo-check-venv
+  /tmp/demo-check-venv/bin/pip install httpx openpyxl
+  cp -r extensions/demo-upload /tmp/demo-upload
+  (cd /tmp && /tmp/demo-check-venv/bin/python /tmp/demo-upload/run.py --help)
+  ```
 - Run `uv run chavanni-extensions validate` to check this repository's index, manifests, runner
   metadata, referenced launchers and symlink/special-file safety. It is a metadata check, not a
   runtime test: it does not verify that every imported module is present in `src/` or `vendor/`.
