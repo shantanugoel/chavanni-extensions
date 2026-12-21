@@ -7,6 +7,9 @@ read = ["instruments.held", "prices", "reconcile"]
 propose = ["corporate_action"]
 publish = ["holding_note"]
 
+[settings]
+auto_check_minutes = { type = "integer", default = 0, description = "Check automatically every N minutes; 0 turns automatic checks off" }
+
 [[actions]]
 id = "check_now"
 label = "Check now"

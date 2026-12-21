@@ -23,7 +23,12 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, Callable
 
-from chavanni_ext.client import ChavanniClient, ChavanniError, run_action_loop
+from chavanni_ext.client import (
+    ChavanniClient,
+    ChavanniError,
+    auto_check_interval_seconds,
+    run_action_loop,
+)
 
 ALLOWED_SUFFIXES = (".pdf", ".csv", ".xlsx", ".xls")
 ATTACHMENT_HINT = re.compile(r"cams|kfin|cas|statement|tradebook|cdsl|nsdl|holding|transaction", re.I)
@@ -283,6 +288,19 @@ def _handler(invocation: dict[str, Any], task: ChavanniClient) -> dict[str, Any]
     return {"summary": summary, "receipt_ids": result["receipt_ids"]}
 
 
+def _auto_interval_seconds(client: ChavanniClient) -> float | None:
+    return auto_check_interval_seconds(_settings_values(client))
+
+
+def _scheduled_check(client: ChavanniClient) -> dict[str, Any]:
+    result = run_once(client)
+    delivered = len(result["receipts"])
+    summary = f"Delivered {delivered} attachment{'' if delivered == 1 else 's'}"
+    if result["errors"]:
+        summary += f" with {len(result['errors'])} error(s)"
+    return {"summary": summary, "receipt_ids": result["receipt_ids"]}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="chavanni-mail",
@@ -320,7 +338,14 @@ def main(argv: list[str] | None = None) -> int:
             for error in result["errors"]:
                 print(f"  error: {error}", file=sys.stderr)
             return 0 if not result["errors"] else 1
-        run_action_loop(client, _handler, wait=args.wait, log=lambda m: print(m, flush=True))
+        run_action_loop(
+            client,
+            _handler,
+            wait=args.wait,
+            log=lambda m: print(m, flush=True),
+            scheduled=lambda: _scheduled_check(client),
+            interval_seconds=lambda: _auto_interval_seconds(client),
+        )
         return 0
     except KeyboardInterrupt:
         return 0

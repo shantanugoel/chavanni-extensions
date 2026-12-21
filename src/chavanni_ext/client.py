@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import time
@@ -288,6 +289,33 @@ class ChavanniClient:
 
 
 ActionHandler = Callable[[Mapping[str, Any], ChavanniClient], Mapping[str, Any] | None]
+ScheduledHandler = Callable[[], Mapping[str, Any] | None]
+IntervalProvider = Callable[[], float | None]
+
+
+def auto_check_interval_seconds(
+    values: Mapping[str, Any],
+    *,
+    setting: str = "auto_check_minutes",
+    max_minutes: float = 7 * 24 * 60,
+) -> float | None:
+    """Read a bounded auto-check interval from extension settings; 0/empty disables it."""
+    raw = values.get(setting)
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        raise ValueError(f"{setting} must be a number of minutes, not a boolean.")
+    try:
+        minutes = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{setting} must be a number of minutes.") from exc
+    if not math.isfinite(minutes) or minutes < 0:
+        raise ValueError(f"{setting} must be zero or a positive number of minutes.")
+    if minutes == 0:
+        return None
+    if minutes > max_minutes:
+        raise ValueError(f"{setting} must be at most {int(max_minutes)} minutes.")
+    return minutes * 60.0
 
 
 def _transient_poll_error(exc: ChavanniError) -> bool:
@@ -305,24 +333,106 @@ def run_action_loop(
     sleep: Callable[[float], None] = time.sleep,
     retry_base: float = 1.0,
     retry_max: float = 30.0,
+    scheduled: ScheduledHandler | None = None,
+    interval_seconds: IntervalProvider | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    settings_refresh_seconds: float = 30.0,
 ) -> int:
-    """Long-poll for owner clicks, run `handler`, report progress/result back to Chavanni.
+    """Long-poll for owner clicks and optionally run scheduled work in the same process.
 
-    `handler(invocation, task_client)` returns an optional dict with `summary` and
-    `receipt_ids`. Raising reports a failed invocation; Chavanni never re-runs it by itself.
-    Transport and transient server errors while polling are retried with capped backoff; auth
-    errors stop the loop. Returns how many invocations were handled.
+    `handler(invocation, task_client)` returns an optional dict with `summary` and `receipt_ids`.
+    Raising reports a failed invocation; Chavanni never re-runs it by itself.
+    `scheduled()` runs on the instance client at the interval returned by `interval_seconds()`
+    (None/0 disables). Settings are refreshed while disabled so enabling takes effect without a
+    restart. Work is serialized; missed intervals are skipped rather than caught up. Transport and
+    transient server errors while polling are retried with capped backoff; auth errors stop the
+    loop. Returns how many owner invocations were handled.
     """
     handled = 0
     count = 0
     failures = 0
+    interval: float | None = None
+    next_due: float | None = None
+    next_settings = clock()
+    refresh_every = max(1.0, float(settings_refresh_seconds))
+    schedule_enabled = interval_seconds is not None and scheduled is not None
+
+    def refresh_interval(now: float) -> None:
+        nonlocal interval, next_due, next_settings
+        if interval_seconds is None:
+            return
+        next_settings = now + refresh_every
+        try:
+            raw = interval_seconds()
+        except ChavanniError as exc:
+            if not _transient_poll_error(exc):
+                raise
+            if log:
+                log(f"Could not read auto-check interval ({exc}); keeping previous setting.")
+            return
+        except Exception as exc:  # noqa: BLE001 - bad setting must not kill the service
+            if log:
+                log(f"Invalid auto-check interval ({exc}); automatic checks are off.")
+            interval = None
+            next_due = None
+            return
+        if raw is None:
+            interval = None
+            next_due = None
+            return
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 0.0
+        if not math.isfinite(value) or value <= 0:
+            interval = None
+            next_due = None
+            return
+        previous = interval
+        interval = value
+        if next_due is None or previous != interval:
+            next_due = now + interval
+
+    def run_scheduled() -> None:
+        nonlocal next_due
+        if scheduled is None or interval is None:
+            return
+        try:
+            result = scheduled()
+        except ChavanniError as exc:
+            if not _transient_poll_error(exc):
+                raise
+            if log:
+                log(f"Scheduled check failed ({exc}); will try again next interval.")
+        except Exception as exc:  # noqa: BLE001 - keep the service alive
+            if log:
+                log(f"Scheduled check failed: {exc}")
+        else:
+            if log and result and result.get("summary"):
+                log(f"Scheduled check: {result['summary']}")
+        after = clock()
+        # Skip missed intervals instead of running catch-up storms.
+        next_due = after + (interval or 1.0)
+
     while True:
         if stop_event is not None and getattr(stop_event, "is_set", lambda: False)():
             break
         if iterations is not None and count >= iterations:
             break
+        now = clock()
+        if schedule_enabled and now >= next_settings:
+            refresh_interval(now)
+            now = clock()
+        poll_wait = wait
+        if schedule_enabled:
+            if next_due is not None and now >= next_due and scheduled is not None:
+                poll_wait = 0.0
+            else:
+                poll_wait = min(poll_wait, max(0.0, next_settings - now))
+                if next_due is not None:
+                    poll_wait = min(poll_wait, max(0.0, next_due - now))
         try:
-            invocation = client.next_action(wait=wait)
+            invocation = client.next_action(wait=max(0.0, poll_wait))
         except ChavanniError as exc:
             if not _transient_poll_error(exc):
                 raise
@@ -342,6 +452,17 @@ def run_action_loop(
         failures = 0
         count += 1
         if invocation is None:
+            now = clock()
+            if schedule_enabled and now >= next_settings:
+                refresh_interval(now)
+                now = clock()
+            if (
+                schedule_enabled
+                and interval is not None
+                and next_due is not None
+                and now >= next_due
+            ):
+                run_scheduled()
             continue
         handled += 1
         invocation_id = str(invocation["invocation_id"])
@@ -381,6 +502,7 @@ __all__ = [
     "ChavanniError",
     "ACTION_LOOP_WAIT",
     "action_loop",
+    "auto_check_interval_seconds",
     "file_retry_key",
     "run_action_loop",
 ]

@@ -19,7 +19,12 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
-from chavanni_ext.client import ChavanniClient, ChavanniError, run_action_loop
+from chavanni_ext.client import (
+    ChavanniClient,
+    ChavanniError,
+    auto_check_interval_seconds,
+    run_action_loop,
+)
 
 MIN_BREAK_RATIO = 1.5
 
@@ -396,6 +401,22 @@ def _handler(invocation: dict[str, Any], task: ChavanniClient) -> dict[str, Any]
     return {"summary": summary, "receipt_ids": result["receipt_ids"]}
 
 
+def _auto_interval_seconds(client: ChavanniClient) -> float | None:
+    values = dict(client.settings().get("values") or {})
+    return auto_check_interval_seconds(values)
+
+
+def _scheduled_check(client: ChavanniClient) -> dict[str, Any]:
+    result = run_once(client)
+    summary = (
+        f"Proposed {len(result['proposed'])} corporate action(s) and published "
+        f"{result['cards']} card(s)"
+    )
+    if result["failed"]:
+        summary += f" with {len(result['failed'])} failed proposal(s)"
+    return {"summary": summary, "receipt_ids": result["receipt_ids"]}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="chavanni-corp-actions",
@@ -434,7 +455,14 @@ def main(argv: list[str] | None = None) -> int:
                 for receipt in result["failed"]:
                     print(f"  skipped: {receipt.get('error') or receipt.get('detail')}", file=sys.stderr)
             return 0
-        run_action_loop(client, _handler, wait=args.wait, log=lambda m: print(m, flush=True))
+        run_action_loop(
+            client,
+            _handler,
+            wait=args.wait,
+            log=lambda m: print(m, flush=True),
+            scheduled=lambda: _scheduled_check(client),
+            interval_seconds=lambda: _auto_interval_seconds(client),
+        )
         return 0
     except KeyboardInterrupt:
         return 0

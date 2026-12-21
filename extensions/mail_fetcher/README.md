@@ -6,7 +6,7 @@ Reads one IMAP folder (Gmail labels are IMAP folders) and delivers statement att
 
 1. Create an app password with your mail provider (for Gmail: Account → Security → App passwords).
 2. In Chavanni **Settings → Connections**, add `chavanni-extension.toml` from this folder.
-3. In the extension settings set `server`, `folder` (for example `[Gmail]/All Mail` or a label), optional `senders`, `lookback_days` and `mark_seen`.
+3. In the extension settings set `server`, `folder` (for example `[Gmail]/All Mail` or a label), optional `senders`, `lookback_days`, `mark_seen` and `auto_check_minutes` (0 = off by default).
 4. Keep the mailbox credentials in this extension's environment, never in Chavanni:
 
 ```bash
@@ -17,6 +17,6 @@ export CHAVANNI_IMAP_PASSWORD="your-app-password"
 uv run chavanni-mail --listen
 ```
 
-While it runs it polls for the **Check now** button in Connections; clicking it checks the folder immediately. Run `uv run chavanni-mail --once` from cron instead if you do not want a long-running process.
+While it runs it polls for the **Check now** button in Connections; clicking it checks the folder immediately. If `auto_check_minutes` is above 0, the same process also runs scheduled checks at that interval; enabling or changing the value later takes effect without a restart. Run `uv run chavanni-mail --once` from cron instead if you do not want a long-running process.
 
 The retry key hashes the message ID (or the folder + UIDVALIDITY + UID when a mail has no Message-ID) plus the attachment hash. UID search/fetch/store is used so mail is matched safely even if the mailbox renumbers, and re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.

@@ -195,3 +195,41 @@ def test_missing_message_id_fallback_uses_folder_uidvalidity_and_uid(monkeypatch
     finally:
         if conn is not None:
             conn.logout()
+
+
+def test_manifest_default_disables_auto_checks_and_listen_wires_loop(monkeypatch) -> None:
+    import tomllib
+    from pathlib import Path
+
+    import chavanni_ext_mail_fetcher as mail_mod
+
+    manifest = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "chavanni-extension.toml").read_text()
+    )
+    auto = manifest["settings"]["auto_check_minutes"]
+    assert auto["type"] == "integer" and auto["default"] == 0
+    captured = {}
+
+    class DummyClient:
+        def close(self):
+            pass
+
+        def settings(self):
+            return {"values": {"auto_check_minutes": 2}}
+
+    dummy = DummyClient()
+    monkeypatch.setattr(mail_mod, "ChavanniClient", lambda *a, **k: dummy)
+    monkeypatch.setattr(
+        mail_mod, "run_action_loop", lambda client, handler, **kw: captured.update(kw) or 0
+    )
+    seen = {}
+
+    def fake_run_once(client):
+        seen["client"] = client
+        return {"checked": 1, "attachments": 1, "receipts": [{"id": "r1"}], "receipt_ids": ["r1"], "errors": []}
+
+    monkeypatch.setattr(mail_mod, "run_once", fake_run_once)
+    assert mail_mod.main(["--url", "http://x", "--token", "t", "--listen"]) == 0
+    assert captured["interval_seconds"]() == 120.0
+    scheduled = captured["scheduled"]()
+    assert seen["client"] is dummy and scheduled["summary"].startswith("Delivered 1")

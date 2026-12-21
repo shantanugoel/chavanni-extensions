@@ -12,11 +12,11 @@ Every proposal includes evidence rows (the two bhavcopy prices). The core checks
 
 1. In Chavanni **Settings → Connections**, add `chavanni-extension.toml` from this folder and approve the scopes.
 2. Set `CHAVANNI_URL` and `CHAVANNI_TOKEN`.
-3. Run once or listen for the **Check now** button:
+3. In **Settings → Connections** set `auto_check_minutes` (0 = off by default) if this listener should also check automatically. Run once or listen for the **Check now** button:
 
 ```bash
 uv run chavanni-corp-actions --once
 uv run chavanni-corp-actions --listen
 ```
 
-With **Trust: Review everything** (default), proposals wait in **Inbox → To review**; cards appear on the holding in Holdings and in `/api/extension-cards`.
+With **Trust: Review everything** (default), proposals wait in **Inbox → To review**; cards appear on the holding in Holdings and in `/api/extension-cards`. A running `--listen` process handles both scheduled checks (when enabled) and **Check now**; `--once` remains for cron.

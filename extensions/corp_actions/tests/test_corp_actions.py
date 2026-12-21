@@ -243,3 +243,40 @@ def test_prev_close_keeps_prior_trading_date_and_isin_transition() -> None:
     assert change["operations"][0]["action_kind"] == "SPLIT"
     doc = change["evidence"]["documents"][0]["text"]
     assert "2026-12-09 ALPHA close 100" in doc and "2026-12-10 ALPHA close 50" in doc
+
+
+def test_manifest_auto_setting_and_listen_wires_loop(monkeypatch) -> None:
+    import tomllib
+    from pathlib import Path
+
+    import chavanni_ext_corp_actions as corp_mod
+
+    manifest = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "chavanni-extension.toml").read_text()
+    )
+    assert manifest["settings"]["auto_check_minutes"]["default"] == 0
+    captured = {}
+
+    class DummyClient:
+        def close(self):
+            pass
+
+        def settings(self):
+            return {"values": {"auto_check_minutes": 2}}
+
+    dummy = DummyClient()
+    monkeypatch.setattr(corp_mod, "ChavanniClient", lambda *a, **k: dummy)
+    monkeypatch.setattr(
+        corp_mod, "run_action_loop", lambda client, handler, **kw: captured.update(kw) or 0
+    )
+    seen = {}
+
+    def fake_run_once(client):
+        seen["client"] = client
+        return {"breaks": 1, "cards": 0, "proposed": [{"id": "r1"}], "failed": [], "receipts": [], "receipt_ids": []}
+
+    monkeypatch.setattr(corp_mod, "run_once", fake_run_once)
+    assert corp_mod.main(["--url", "http://x", "--token", "t", "--listen"]) == 0
+    assert captured["interval_seconds"]() == 120.0
+    scheduled = captured["scheduled"]()
+    assert seen["client"] is dummy and scheduled["summary"].startswith("Proposed 1")
