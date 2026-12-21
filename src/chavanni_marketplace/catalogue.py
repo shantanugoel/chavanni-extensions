@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 import tomllib
 from importlib import metadata, resources
@@ -48,6 +50,25 @@ def _marketplace_path() -> Path:
     if path.is_file():
         return path
     return root / "marketplace.json"
+
+
+def _validate_tree_links(folder: Path, plugin_id: str) -> list[str]:
+    errors: list[str] = []
+    for base, dirs, files in os.walk(folder, followlinks=False):
+        base_path = Path(base)
+        for name in [*dirs, *files]:
+            path = base_path / name
+            rel = path.relative_to(folder).as_posix()
+            try:
+                info = os.lstat(path)
+            except OSError as exc:
+                errors.append(f"{plugin_id}: could not inspect {rel}: {exc}")
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                errors.append(f"{plugin_id}: symbolic links are not allowed in plugins ({rel})")
+            elif not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                errors.append(f"{plugin_id}: special files are not allowed in plugins ({rel})")
+    return errors
 
 
 def load_marketplace() -> dict[str, Any]:
@@ -125,10 +146,15 @@ def validate_catalogue(repo_root: Path | None = None) -> list[str]:
         if not pid or pid in seen:
             errors.append(f"duplicate or empty plugin id '{pid}'")
         seen.add(pid)
-        folder = (root / rel).resolve()
-        if not rel or not folder.is_dir() or root.resolve() not in folder.parents:
+        raw_folder = root / rel if rel else Path()
+        if not rel or raw_folder.is_symlink():
+            errors.append(f"{pid}: path must be a real directory inside the repository ({rel!r})")
+            continue
+        folder = raw_folder.resolve()
+        if not folder.is_dir() or root.resolve() not in folder.parents:
             errors.append(f"{pid}: path must be a directory inside the repository ({rel!r})")
             continue
+        errors.extend(_validate_tree_links(folder, pid))
         manifest_path = folder / "chavanni-extension.toml"
         runner_path = folder / "runner.json"
         if not manifest_path.is_file():

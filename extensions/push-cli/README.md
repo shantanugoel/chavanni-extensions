@@ -23,6 +23,8 @@ When using the optional runner, install the **Push CLI & folder watcher** plugin
 
 ```bash
 docker build -t chavanni-extensions .
-docker run --rm -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$HOME/statements:/watch" \
+docker run --rm --network host -e CHAVANNI_URL -e CHAVANNI_TOKEN -v "$HOME/statements:/watch" \
   chavanni-extensions chavanni-push --watch /watch
 ```
+
+Use `--add-host=host.docker.internal:host-gateway` and `CHAVANNI_URL=http://host.docker.internal:8765` if you are not using Linux host networking.

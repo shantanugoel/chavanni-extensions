@@ -30,9 +30,11 @@ with ChavanniClient(
     print(client.submit_file(path.name, content=data, retry_key=file_retry_key(data)))
 ```
 
-`ensure_compatible(requires=())` checks the contract and any feature tokens from `/api/ext/connection`
-and raises a clear error on an older Chavanni. Pass tokens only when the extension genuinely needs
-that behavior; additive API changes do not require bumping `contract = "chavanni/1"`.
+`ensure_compatible(requires=())` checks the contract and any feature tokens from `/api/ext/connection`.
+An older Chavanni that returns 404 is treated as base `chavanni/1` with no advertised features, so
+extensions that require feature tokens fail clearly while plain `chavanni/1` extensions continue to
+work. Pass tokens only when the extension genuinely needs that behavior; additive API changes do not
+require bumping `contract = "chavanni/1"`.
 
 ## 2. Make it an extension
 
@@ -102,22 +104,28 @@ if __name__ == "__main__":
 
 The runner's Python provides `httpx` and `openpyxl`; vendor any additional dependency or code the
 plugin imports inside its own folder. This repository keeps canonical SDK/converters under `src/`
-and `extensions/*/src/`, and copies them into `vendor/` with
-`uv run python scripts/sync_vendor.py`. Symlinks are rejected in marketplaces.
+and `extensions/*/src/`. `uv run python scripts/sync_vendor.py` finds plugins that import the SDK or
+converters and refreshes their `vendor/` copies (and `--check` fails if a needed copy is missing or
+stale). Other third-party dependencies must be copied into `vendor/` manually. Symlinks are rejected
+by both the runner and `chavanni-extensions validate`.
 
 ## 4. Test it
 
 - Unit-test the extension package directly (fixtures and fake clients need no Chavanni).
-- Smoke-test a copied folder from another working directory:
-  `cp -r extensions/demo-upload /tmp/demo-upload && cd /tmp/demo-upload && python3 run.py --help`.
+- Smoke-test a copied folder from another working directory using an environment that can import
+  the runtime dependencies (`httpx`, `openpyxl`):
+  `cp -r extensions/demo-upload /tmp/demo-upload && (cd /tmp && /path/to/chavanni-extensions/.venv/bin/python /tmp/demo-upload/run.py --help)`.
 - Run `uv run chavanni-extensions validate` to check this repository's index, manifests, runner
-  metadata and snapshot files.
+  metadata, referenced launchers and symlink/special-file safety. It is a metadata check, not a
+  runtime test: it does not verify that every imported module is present in `src/` or `vendor/`.
 - For a service plugin, also test `--listen`; the mail fetcher is a complete first-party example.
 
 To expose a command for standalone use in this repo, add its package to
-`[tool.hatch.build.targets.wheel].packages` and a `[project.scripts]` entry in `pyproject.toml`.
-An independent marketplace does not need either: its plugin only needs `run.py` and
-`runner.json`.
+`[tool.hatch.build.targets.wheel].packages`, add the command to `[project.scripts]` in
+`pyproject.toml`, and add its manifest/runner/launcher/source/vendor files to the wheel
+`force-include` mappings so installed bundled snapshots stay complete. An independent marketplace
+does not need any of those packaging entries; its plugin folder still needs the manifest,
+`run.py`, `runner.json`, code and vendored runtime dependencies.
 
 ## 5. Publish a marketplace
 
@@ -144,8 +152,8 @@ the referenced plugin folders:
 
 Plugin IDs must be unique across configured marketplaces and match the manifest `id` and version;
 paths are relative to the marketplace root and must contain the complete self-contained snapshot.
-Commit every file the plugin needs. Validate the folder with
-`chavanni-extensions validate /path/to/marketplace`, then add it in the runner
+Commit every file the plugin needs. Validate with
+`chavanni-extensions validate /path/to/marketplace` (metadata and path/link checks only), then add it in the runner
 (**Marketplaces → Add custom marketplace**, or `chavanni-runner marketplace add my-marketplace <path-or-git-url>`).
 External marketplaces are untrusted until you explicitly confirm trust; refresh is catalogue-only
 and plugin code changes only on explicit install/upgrade/rollback. Updating a plugin that changes

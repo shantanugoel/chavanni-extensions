@@ -77,6 +77,16 @@ def test_catalogue_validation_rejects_malformed_and_unusable_metadata(tmp_path) 
         },
     )
     assert any("command" in e for e in catalogue.validate_catalogue(tmp_path / "bad-command"))
+    # Symlinks and special files inside a plugin folder are rejected.
+    import os
+
+    symlink_root = tmp_path / "symlink-market"
+    _write_plugin_fixture(symlink_root)
+    os.symlink("/etc/passwd", symlink_root / "extensions" / "fixture" / "leak.txt")
+    assert any(
+        "symbolic link" in error
+        for error in catalogue.validate_catalogue(symlink_root)
+    )
     # Array JSON structures must not crash validation.
     root = tmp_path / "array-market"
     root.mkdir()

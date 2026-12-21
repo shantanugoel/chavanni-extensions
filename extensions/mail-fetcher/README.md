@@ -6,8 +6,8 @@ Reads one IMAP folder (Gmail labels are IMAP folders) and delivers statement att
 
 1. Create an app password with your mail provider (for Gmail: Account → Security → App passwords).
 2. In Chavanni **Settings → Connections**, add `chavanni-extension.toml` from this folder.
-3. In the extension settings set `server`, `folder` (for example `[Gmail]/All Mail` or a label), optional `senders`, `lookback_days`, `mark_seen` and `auto_check_minutes` (0 = off by default).
-4. Keep the mailbox credentials in this extension's environment, never in Chavanni:
+3. In the extension settings set `server`, `folder` (for example `[Gmail]/All Mail` or a label), optional `senders`, `lookback_days`, `mark_seen` and `auto_check_minutes` (0 = off by default). `CHAVANNI_IMAP_HOST` and `CHAVANNI_IMAP_PORT` in the environment override the `server` and `port` settings when set (the runner exposes them as plugin env fields).
+4. Keep the mailbox credentials in this extension's environment, never in Chavanni (`CHAVANNI_IMAP_USER` and `CHAVANNI_IMAP_PASSWORD` are environment-only):
 
 ```bash
 export CHAVANNI_URL="http://localhost:8765"

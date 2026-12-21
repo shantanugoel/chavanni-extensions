@@ -10,17 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Snapshot folders are copied verbatim by the runner, so every dependency they import at
-# runtime must live inside the plugin folder. Keep canonical sources here and commit the copies.
-VENDORED: dict[str, tuple[str, ...]] = {
-    "src/chavanni_ext": (
-        "extensions/mail-fetcher/vendor/chavanni_ext",
-        "extensions/corp-action-proposer/vendor/chavanni_ext",
-        "extensions/push-cli/vendor/chavanni_ext",
-    ),
-    "extensions/converters/src/chavanni_ext_converters": (
-        "extensions/push-cli/vendor/chavanni_ext_converters",
-    ),
+# Canonical sources for packages that snapshots may need to vendor. Snapshot folders are copied
+# verbatim by the runner, so every dependency they import at runtime must live inside the folder.
+CANONICAL: dict[str, str] = {
+    "chavanni_ext": "src/chavanni_ext",
+    "chavanni_ext_converters": "extensions/converters/src/chavanni_ext_converters",
 }
 
 
@@ -34,47 +28,107 @@ def _python_files(base: Path) -> dict[str, bytes]:
     }
 
 
+def _plugin_dirs(root: Path) -> list[Path]:
+    base = root / "extensions"
+    if not base.is_dir():
+        return []
+    return sorted(
+        path
+        for path in base.iterdir()
+        if path.is_dir() and not path.name.startswith(".")
+    )
+
+
+def _inside(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _plugin_imports(plugin: Path, package: str, source: Path) -> bool:
+    candidates = [plugin / "run.py"]
+    src_dir = plugin / "src"
+    if src_dir.is_dir():
+        candidates.extend(src_dir.rglob("*.py"))
+    for path in candidates:
+        if not path.is_file() or path.is_symlink() or _inside(path, source):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("import "):
+                modules = [
+                    part.strip().split(" as ", 1)[0].strip()
+                    for part in stripped[7:].split(",")
+                ]
+                if any(
+                    module == package or module.startswith(package + ".")
+                    for module in modules
+                ):
+                    return True
+            elif stripped.startswith("from "):
+                module = stripped[5:].split(" import ", 1)[0].strip()
+                if module == package or module.startswith(package + "."):
+                    return True
+    return False
+
+
+def _targets(root: Path) -> list[tuple[Path, Path]]:
+    """Return (canonical source, destination vendor package) pairs for this checkout."""
+    targets: dict[Path, Path] = {}
+    for plugin in _plugin_dirs(root):
+        for package, source_rel in CANONICAL.items():
+            source = root / source_rel
+            if not source.is_dir() or _inside(source, plugin):
+                continue
+            destination = plugin / "vendor" / package
+            if destination.is_dir() or _plugin_imports(plugin, package, source):
+                targets[destination] = source
+    return [(source, destination) for destination, source in sorted(targets.items())]
+
+
 def check(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
-    for source_rel, destinations in VENDORED.items():
-        expected = _python_files(root / source_rel)
-        for dest_rel in destinations:
-            dest = root / dest_rel
-            actual = _python_files(dest)
-            for name in sorted(expected.keys() - actual.keys()):
-                errors.append(f"{dest_rel}/{name}: missing (run scripts/sync_vendor.py)")
-            for name in sorted(actual.keys() - expected.keys()):
-                errors.append(f"{dest_rel}/{name}: unexpected stale file")
-            for name in sorted(expected.keys() & actual.keys()):
-                if actual[name] != expected[name]:
-                    errors.append(f"{dest_rel}/{name}: stale (run scripts/sync_vendor.py)")
+    for source, destination in _targets(root):
+        dest_rel = destination.relative_to(root).as_posix()
+        expected = _python_files(source)
+        actual = _python_files(destination)
+        for name in sorted(expected.keys() - actual.keys()):
+            errors.append(f"{dest_rel}/{name}: missing (run scripts/sync_vendor.py)")
+        for name in sorted(actual.keys() - expected.keys()):
+            errors.append(f"{dest_rel}/{name}: unexpected stale file")
+        for name in sorted(expected.keys() & actual.keys()):
+            if actual[name] != expected[name]:
+                errors.append(f"{dest_rel}/{name}: stale (run scripts/sync_vendor.py)")
     return errors
 
 
 def sync(root: Path = ROOT) -> int:
     changed = 0
-    for source_rel, destinations in VENDORED.items():
-        expected = _python_files(root / source_rel)
-        for dest_rel in destinations:
-            dest = root / dest_rel
-            dest.mkdir(parents=True, exist_ok=True)
-            for existing in sorted(dest.rglob("*.py")):
-                rel = existing.relative_to(dest).as_posix()
-                if rel not in expected:
-                    existing.unlink()
-                    changed += 1
-            for name, content in expected.items():
-                target = dest / name
-                if target.is_file() and target.read_bytes() == content:
-                    continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
+    for source, destination in _targets(root):
+        expected = _python_files(source)
+        destination.mkdir(parents=True, exist_ok=True)
+        for existing in sorted(destination.rglob("*.py")):
+            rel = existing.relative_to(destination).as_posix()
+            if rel not in expected:
+                existing.unlink()
                 changed += 1
-            cache = dest / "__pycache__"
-            if cache.exists():
-                shutil.rmtree(cache, ignore_errors=True)
+        for name, content in expected.items():
+            target = destination / name
+            if target.is_file() and target.read_bytes() == content:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            changed += 1
+        cache = destination / "__pycache__"
+        if cache.exists():
+            shutil.rmtree(cache, ignore_errors=True)
     return changed
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)

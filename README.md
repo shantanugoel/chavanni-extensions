@@ -76,7 +76,8 @@ docs/authoring.md           Short guide to SDK, extension and marketplace author
 adds that folder's `src/` and `vendor/` to `sys.path`, so no imports may reach outside it.
 `mail-fetcher`, `corp-action-proposer` and `push-cli` vendor the SDK; `push-cli` also vendors the
 converters for `--convert`; `converters` needs neither. After editing shared SDK or converter
-code, run `uv run python scripts/sync_vendor.py` (CI checks with `--check`).
+code, run `uv run python scripts/sync_vendor.py`; it updates every plugin that imports them (CI
+checks with `--check`, including missing copies).
 
 ## Test
 
