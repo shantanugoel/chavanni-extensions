@@ -545,3 +545,25 @@ def test_patch_name_does_not_restart_but_url_or_token_change_does(tmp_path: Path
             client.post(f"/api/instances/{iid}/stop")
     finally:
         server.stop()
+
+
+def test_local_ui_shell_has_nonce_csp_no_token_and_host_guard(tmp_path: Path):
+    import re
+
+    _, server = _start_server(tmp_path)
+    try:
+        with httpx.Client(base_url=server.base_url, timeout=5.0) as client:
+            r = client.get("/")
+            assert r.status_code == 200
+            assert "text/html" in r.headers["content-type"]
+            csp = r.headers["content-security-policy"]
+            match = re.search(r"script-src 'nonce-([^']+)'", csp)
+            assert match and "frame-ancestors 'none'" in csp and "default-src 'none'" in csp
+            assert '__NONCE__' not in r.text and match.group(1) in r.text
+            assert server.token not in r.text
+            assert "Chavanni Runner" in r.text and "Add instance" in r.text
+            bad = client.get("/", headers={"Host": "evil.test"})
+            assert bad.status_code == 400
+            assert server.token not in bad.text
+    finally:
+        server.stop()

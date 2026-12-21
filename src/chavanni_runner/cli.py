@@ -75,8 +75,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     store = _store(args)
     port = _port(args)
     server = RunnerServer(store, port=port)
-    print(f"Chavanni Runner API: {server.base_url}")
-    print(f"Local UI (after Step 5) / API token file: {store.home / 'api_token'}")
+    print(f"Chavanni Runner local UI: {server.auth_url}")
+    print(f"API: {server.base_url} · token file: {store.home / 'api_token'}")
     previous_term = None
     try:
         previous_term = signal.getsignal(signal.SIGTERM)

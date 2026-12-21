@@ -117,7 +117,7 @@ def _clean_env(
     return result
 
 
-def _plugin_manifest_toml(store: RunnerStore, plugin_record: Mapping[str, Any]) -> str:
+def plugin_manifest_toml(store: RunnerStore, plugin_record: Mapping[str, Any]) -> str:
     snapshot = mkt.plugin_directory(store, dict(plugin_record))
     manifest_name = str(plugin_record.get("manifest_path") or "chavanni-extension.toml")
     path = snapshot / manifest_name
@@ -148,7 +148,7 @@ def public_instance(
         "plugin_mode": str(plugin.get("mode") or ""),
         "plugin_usage": plugin.get("usage"),
         "plugin_command": list(plugin.get("command") or []),
-        "manifest_toml": _plugin_manifest_toml(store, plugin),
+        "manifest_toml": plugin_manifest_toml(store, plugin),
         "chavanni_url": str(rec.get("chavanni_url") or ""),
         "extension_id": str(rec.get("extension_id") or ""),
         "declared_env": declared,

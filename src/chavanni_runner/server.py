@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from chavanni_runner import instances, marketplace as mkt
+from chavanni_runner.ui import UI_HTML
 from chavanni_runner.store import RunnerError, RunnerStore
 from chavanni_runner.supervisor import Supervisor
 
@@ -72,6 +73,10 @@ class RunnerServer:
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def auth_url(self) -> str:
+        return f"{self.base_url}/#token={self.token}"
 
     def _acquire_supervisor_lock(self, store: RunnerStore) -> int:
         path = store.home / "supervisor.lock"
@@ -181,6 +186,29 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def _send_html(self, status: int, html_text: str, *, nonce: str) -> None:
+        body = html_text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; "
+            "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'" % (nonce, nonce),
+        )
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
+
     def _check_host(self) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
         port = self.daemon.port
@@ -256,11 +284,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         try:
-            if not self._check_host() or not self._check_auth():
+            if not self._check_host():
+                return
+            split = urlsplit(self.path)
+            if method == "GET" and split.path == "/":
+                nonce = __import__("secrets").token_urlsafe(18)
+                self._send_html(200, UI_HTML.replace("__NONCE__", nonce), nonce=nonce)
+                return
+            if not self._check_auth():
                 return
             if method in ("POST", "PATCH", "PUT", "DELETE") and not self._check_origin():
                 return
-            split = urlsplit(self.path)
             raw_segments = [s for s in split.path.split("/") if s]
             segments = [unquote(s) for s in raw_segments]
             query = parse_qs(split.query, keep_blank_values=True)
@@ -460,6 +494,7 @@ class _Handler(BaseHTTPRequestHandler):
             installed = []
             for rec in mkt.installed_plugins(store):
                 item = {k: v for k, v in rec.items() if k not in ("path", "absolute_path")}
+                item["manifest_toml"] = instances.plugin_manifest_toml(store, rec)
                 installed.append(item)
             self._send(200, {"available": mkt.list_plugins(store), "installed": installed})
             return
