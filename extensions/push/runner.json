@@ -2,8 +2,11 @@
   "schema": "chavanni-runner-plugin/1",
   "mode": "tool",
   "command": [
-    "chavanni-push"
+    "python3",
+    "run.py"
   ],
-  "env": ["CHAVANNI_GROWW_ACCOUNT_ID"],
+  "env": [
+    "CHAVANNI_GROWW_ACCOUNT_ID"
+  ],
   "usage": "chavanni-push [--watch] <file-or-folder>"
 }

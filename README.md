@@ -10,19 +10,13 @@ First-party extensions for [Chavanni](https://github.com/shantanugoel/chavanni),
 | [Corporate-action proposer](extensions/corp_actions/README.md) | Spot price breaks in stored bhavcopy prices and reconcile ratios; propose changes or publish cards, no AI | Read, Change, Show | `chavanni-corp-actions` |
 | AI agents over MCP | Any MCP agent can use `submit_statement`, `propose_change` and `publish_report`; see [docs in Chavanni](https://github.com/shantanugoel/chavanni/blob/main/docs/cli-and-mcp.md) | All four | Chavanni `/mcp` |
 
-Each extension lives in its own folder under `extensions/<name>/` with its manifest, `runner.json`, README, Dockerfile, code and tests. `chavanni-extensions list` lists bundled extensions and `chavanni-extensions manifest <id>` prints a manifest to paste in Connections; `chavanni-marketplace.json` is the bundled marketplace index (custom marketplaces use the same schema).
+Each extension lives in its own folder under `extensions/<name>/` with its manifest, `runner.json`, snapshot-local `run.py` launcher, README, Dockerfile, code and tests. `chavanni-marketplace.json` is the first-party marketplace index; `chavanni-extensions list` lists its plugins and `chavanni-extensions manifest <id>` prints a manifest to paste in Connections. Other marketplaces use the same schema and need no runner code of their own.
 
-## Optional runner
+## Runner and other marketplaces
 
-For a guided setup, multiple independent instances and background supervision, start the optional companion:
+The optional runner lives in [Chavanni](https://github.com/shantanugoel/chavanni) (`chavanni-runner`), not in this repository. Its default configuration points at this repository as the official first-party marketplace; start `chavanni-runner serve` from Chavanni and install plugins from there or add your own local/Git marketplace. The runner opens a local-only UI only on loopback, keeps plugin snapshots immutable, and requires explicit trust for non-official marketplaces.
 
-```bash
-uv run chavanni-runner serve
-```
-
-It opens a local-only UI at `http://127.0.0.1:4310` (the printed URL signs you in) where you can install bundled or custom-marketplace plugins, copy a connection manifest for Chavanni, add one or more instances (each with its own token, scopes, settings and local secret environment) and start/stop them. Automatic checks stay extension-owned and off by default (`auto_check_minutes = 0`); turn them on per instance in **Settings → Connections**. The runner never runs inside or spawns Chavanni, and every extension below still works standalone without it.
-
-See [Runner docs](docs/runner.md) and [Marketplaces and plugin authoring](docs/marketplace.md).
+See Chavanni's [Runner docs](https://github.com/shantanugoel/chavanni/blob/main/docs/runner.md) and [Marketplaces and plugin authoring](https://github.com/shantanugoel/chavanni/blob/main/docs/marketplace.md). Every extension here also works standalone without the runner.
 
 ## Install (2 minutes)
 
@@ -75,17 +69,7 @@ CHAVANNI_DOCKER_IMAGE=ghcr.io/shantanugoel/chavanni:main uv run --extra dev pyte
 
 ## Docker
 
-The root `Dockerfile` builds one image with every bundled command and the runner; `compose.yaml` is an optional host-networked local runner example (Linux, or Docker Desktop with host networking enabled):
-
-```bash
-docker build -t chavanni-extensions:local .
-docker run --rm chavanni-extensions:local chavanni-extensions list
-docker run --rm --network host -e CHAVANNI_URL=http://127.0.0.1:8765 -e CHAVANNI_TOKEN \
-  -v "$PWD/inbox:/watch" chavanni-extensions:local chavanni-push --watch /watch
-docker compose up -d --build
-```
-
-Per-extension Dockerfiles remain available too; see each extension README for its entry command.
+Each extension has its own Dockerfile; see its README for the build/run command. The runner image now lives in the main Chavanni repository.
 
 ## License
 

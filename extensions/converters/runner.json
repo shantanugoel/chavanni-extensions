@@ -2,7 +2,8 @@
   "schema": "chavanni-runner-plugin/1",
   "mode": "tool",
   "command": [
-    "chavanni-convert"
+    "python3",
+    "run.py"
   ],
   "env": [
     "CHAVANNI_GROWW_ACCOUNT_ID"

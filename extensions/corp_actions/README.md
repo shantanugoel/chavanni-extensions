@@ -19,7 +19,7 @@ uv run chavanni-corp-actions --once
 uv run chavanni-corp-actions --listen
 ```
 
-When using the optional runner, install the **Corporate actions** plugin, create a service instance for each Chavanni connection and start it; keep `auto_check_minutes` at 0 unless that instance should schedule its own checks. See [Runner docs](../../docs/runner.md).
+When using the optional runner, install the **Corporate actions** plugin, create a service instance for each Chavanni connection and start it; keep `auto_check_minutes` at 0 unless that instance should schedule its own checks. See [Runner docs](https://github.com/shantanugoel/chavanni/blob/main/docs/runner.md).
 
 With **Trust: Review everything** (default), proposals wait in **Inbox → To review**; cards appear on the holding in Holdings and in `/api/extension-cards`. A running `--listen` process handles both scheduled checks (when enabled) and **Check now**; `--once` remains for cron.
 

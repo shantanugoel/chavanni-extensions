@@ -20,12 +20,10 @@ chavanni-mail = "chavanni_ext_mail_fetcher:main"
 chavanni-convert = "chavanni_ext_converters.cli:main"
 chavanni-corp-actions = "chavanni_ext_corp_actions:main"
 chavanni-extensions = "chavanni_ext.catalogue:main"
-chavanni-runner = "chavanni_runner.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = [
   "src/chavanni_ext",
-  "src/chavanni_runner",
   "extensions/push/src/chavanni_ext_push",
   "extensions/mail_fetcher/src/chavanni_ext_mail_fetcher",
   "extensions/converters/src/chavanni_ext_converters",
@@ -33,24 +31,25 @@ packages = [
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
-"chavanni-marketplace.json" = "chavanni_runner/bundled/marketplace.json"
-"extensions/push/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/push/chavanni-extension.toml"
-"extensions/push/runner.json" = "chavanni_runner/bundled/extensions/push/runner.json"
-"extensions/mail_fetcher/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/mail_fetcher/chavanni-extension.toml"
-"extensions/mail_fetcher/runner.json" = "chavanni_runner/bundled/extensions/mail_fetcher/runner.json"
-"extensions/converters/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/converters/chavanni-extension.toml"
-"extensions/converters/runner.json" = "chavanni_runner/bundled/extensions/converters/runner.json"
-"extensions/corp_actions/chavanni-extension.toml" = "chavanni_runner/bundled/extensions/corp_actions/chavanni-extension.toml"
-"extensions/corp_actions/runner.json" = "chavanni_runner/bundled/extensions/corp_actions/runner.json"
+"chavanni-marketplace.json" = "chavanni_ext/bundled/marketplace.json"
+"extensions/push/chavanni-extension.toml" = "chavanni_ext/bundled/extensions/push/chavanni-extension.toml"
+"extensions/push/runner.json" = "chavanni_ext/bundled/extensions/push/runner.json"
+"extensions/push/run.py" = "chavanni_ext/bundled/extensions/push/run.py"
+"extensions/mail_fetcher/chavanni-extension.toml" = "chavanni_ext/bundled/extensions/mail_fetcher/chavanni-extension.toml"
+"extensions/mail_fetcher/runner.json" = "chavanni_ext/bundled/extensions/mail_fetcher/runner.json"
+"extensions/mail_fetcher/run.py" = "chavanni_ext/bundled/extensions/mail_fetcher/run.py"
+"extensions/converters/chavanni-extension.toml" = "chavanni_ext/bundled/extensions/converters/chavanni-extension.toml"
+"extensions/converters/runner.json" = "chavanni_ext/bundled/extensions/converters/runner.json"
+"extensions/converters/run.py" = "chavanni_ext/bundled/extensions/converters/run.py"
+"extensions/corp_actions/chavanni-extension.toml" = "chavanni_ext/bundled/extensions/corp_actions/chavanni-extension.toml"
+"extensions/corp_actions/runner.json" = "chavanni_ext/bundled/extensions/corp_actions/runner.json"
+"extensions/corp_actions/run.py" = "chavanni_ext/bundled/extensions/corp_actions/run.py"
 
 [tool.hatch.build.targets.sdist]
 include = [
   "/src",
   "/extensions",
   "/tests",
-  "/docs",
-  "/Dockerfile",
-  "/compose.yaml",
   "/scripts",
   "/chavanni-marketplace.json",
   "/pyproject.toml",

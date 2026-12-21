@@ -18,7 +18,7 @@ def _repo_root() -> Path:
 def bundled_root() -> Path | None:
     """Directory holding bundled marketplace/extensions inside an installed wheel, if present."""
     try:
-        base = resources.files("chavanni_runner").joinpath("bundled")
+        base = resources.files("chavanni_ext").joinpath("bundled")
         # Traversable may not be a concrete Path; only use it when it is.
         candidate = Path(str(base))
         if candidate.is_dir():
@@ -163,6 +163,11 @@ def validate_catalogue(repo_root: Path | None = None) -> list[str]:
         cmd = meta.get("command")
         if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
             errors.append(f"{pid}: runner.json command must be a non-empty string list")
+        elif cmd[0] in ("python", "python3"):
+            if len(cmd) < 2 or cmd[1].startswith(("-", "/")) or ".." in Path(cmd[1]).parts:
+                errors.append(f"{pid}: interpreter command needs a relative snapshot script")
+            elif not (folder / cmd[1]).is_file():
+                errors.append(f"{pid}: interpreted script {cmd[1]!r} is missing from the plugin folder")
         elif scripts and cmd[0] not in scripts:
             errors.append(f"{pid}: command {cmd[0]!r} is not a registered console script")
         if mode == "tool":

@@ -19,7 +19,7 @@ uv run chavanni-mail --listen
 
 While it runs it polls for the **Check now** button in Connections; clicking it checks the folder immediately. If `auto_check_minutes` is above 0, the same process also runs scheduled checks at that interval; enabling or changing the value later takes effect without a restart. Run `uv run chavanni-mail --once` from cron instead if you do not want a long-running process.
 
-When using the optional runner, install the **Mail fetcher** plugin, create a service instance with the IMAP variables above and start it; logs and automatic restarts are managed there. See [Runner docs](../../docs/runner.md).
+When using the optional runner, install the **Mail fetcher** plugin, create a service instance with the IMAP variables above and start it; logs and automatic restarts are managed there. See [Runner docs](https://github.com/shantanugoel/chavanni/blob/main/docs/runner.md).
 
 The retry key hashes the message ID (or the folder + UIDVALIDITY + UID when a mail has no Message-ID) plus the attachment hash. UID search/fetch/store is used so mail is matched safely even if the mailbox renumbers, and re-running after a partial failure returns the same receipts for already-delivered attachments and delivers the rest. With **Auto-apply clean files** enabled on this extension in Connections, clean CAS/statement attachments commit without a click; locked, conflicting or unknown files wait in **Inbox → To review**.
 

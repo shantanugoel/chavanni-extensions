@@ -16,7 +16,7 @@ uv run chavanni-convert groww extensions/converters/tests/fixtures/groww_stocks_
 
 Submit the JSON with a `submit:statements` token (or push through the watcher with `chavanni-push --convert groww file.csv`). In Chavanni, open **Inbox → To review** to confirm the owner PAN and commit.
 
-When using the optional runner, install the **Broker converters** plugin and create a tool instance for the saved Chavanni connection and optional `CHAVANNI_GROWW_ACCOUNT_ID`; enter arguments such as `groww groww_stocks_pnl_report.csv` in **Run arguments** and click **Run once** (or use `chavanni-runner instance start <id> --arg groww --arg groww_stocks_pnl_report.csv`). See [Runner docs](../../docs/runner.md).
+When using the optional runner, install the **Broker converters** plugin and create a tool instance for the saved Chavanni connection and optional `CHAVANNI_GROWW_ACCOUNT_ID`; enter arguments such as `groww groww_stocks_pnl_report.csv` in **Run arguments** and click **Run once** (or use `chavanni-runner instance start <id> --arg groww --arg groww_stocks_pnl_report.csv`). See [Runner docs](https://github.com/shantanugoel/chavanni/blob/main/docs/runner.md).
 
 The JSON Schema is served by Chavanni at `GET /api/ext/schema/statement` (requires a token) and is defined in `chavanni/core/ingest/standard_statement.py` in core.
 
