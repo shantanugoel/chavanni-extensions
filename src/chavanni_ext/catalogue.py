@@ -28,6 +28,10 @@ def bundled_root() -> Path | None:
     return None
 
 
+def marketplace_root() -> Path:
+    return _root()
+
+
 def _root() -> Path:
     installed = bundled_root()
     if installed is not None and (installed / "marketplace.json").is_file():
